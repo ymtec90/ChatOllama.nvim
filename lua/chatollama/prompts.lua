@@ -103,11 +103,9 @@ local finder = function(opts)
               local response = table.concat(j:result(), "\n")
               local lines = {}
               for line in string.gmatch(response, "[^\n]+") do
-                -- Limpa possíveis caracteres de quebra de linha do Windows
-                line = string.gsub(line, "\r", "") 
-                
-                -- Regex corrigido: Garante que a primeira coluna não pegue aspas do meio do texto
-                local act, _prompt = string.match(line, '^"([^"]+)","(.*)"$')
+                -- Trocamos o primeiro (.*) por ([^"]+) para evitar engolir vírgulas, 
+                -- mas removemos o ^ e $ para não quebrar com espaços em branco.
+                local act, _prompt = string.match(line, '"([^"]+)","(.*)"')
                 
                 if act ~= "act" and act ~= nil then
                   _prompt = string.gsub(_prompt, '""', '"')
