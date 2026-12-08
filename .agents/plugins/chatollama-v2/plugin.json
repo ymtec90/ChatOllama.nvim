@@ -1,0 +1,11 @@
+{
+  "name": "chatollama-v2",
+  "displayName": "ChatOllama.nvim v2.0 Dev Kit",
+  "version": "1.0.0",
+  "description": "Agentes especialistas, skills e regras de arquitetura derivados de docs/PRD.md para guiar a refatoração v2.0 do ChatOllama.nvim (Code Agent edge-first, Liquid AI, UI nativa Neovim 0.10+ e CI/CD).",
+  "suggestedPrompts": [
+    "Inicie a Fase 0 do roadmap do ChatOllama.nvim v2.0 (higiene do repo e CI/CD)",
+    "Implemente o preset edge_8gb (hackintosh_i5_7300u_8gb) e o cliente Ollama nativo da Fase 1",
+    "Migre actions.json para o novo sistema de templates Markdown+YAML da Fase 2"
+  ]
+}
