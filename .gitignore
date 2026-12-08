@@ -1,2 +1,5 @@
 *~
 nvim-linux64/
+.DS_Store
+Icon?
+.tests/

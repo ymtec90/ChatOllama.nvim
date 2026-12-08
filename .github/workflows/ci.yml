@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-format:
+    name: Lint, Format & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check formatting with StyLua
+        uses: JohnnyMorganz/stylua-action@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          args: --check lua tests plugin
+
+      - name: Install Selene
+        uses: taiki-e/install-action@v2
+        with:
+          tool: selene
+
+      - name: Run Selene
+        run: selene lua tests plugin
+
+      # Expand directories to include remaining `lua/chatollama/context` and `agent` modules in Fase 4
+      - name: Run LuaLS typecheck
+        uses: mrcjkb/lua-typecheck-action@v0
+        with:
+          configpath: .luarc.json
+          checklevel: Warning
+          directories: |
+            tests
+            plugin
+            lua/chatollama/presets
+            lua/chatollama/providers
+            lua/chatollama/prompts
+            lua/chatollama/ui
+            lua/chatollama/config.lua
+            lua/chatollama/health.lua
+            lua/chatollama/commands.lua
+            lua/chatollama/init.lua
+            lua/chatollama/utils.lua
+
+  repo-hygiene:
+    name: Repo Hygiene & Prompt Schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Neovim
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+
+      - name: Run repository hygiene checks
+        run: bash tests/check_hygiene.sh
+
+      - name: Validate builtin prompt templates
+        run: nvim --headless -u NONE -l tests/validate_prompts.lua
+
+  test:
+    name: Test (${{ matrix.os }}, nvim ${{ matrix.neovim }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        neovim: [stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Neovim (${{ matrix.neovim }})
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.neovim }}
+
+      - name: Cache mini.nvim
+        uses: actions/cache@v4
+        with:
+          path: .tests/mini.nvim
+          key: ${{ runner.os }}-mini-nvim
+
+      - name: Run mini.test suite
+        run: >
+          nvim --headless --noplugin -u tests/minimal_init.lua
+          -c "lua local ok, err = pcall(MiniTest.run); if not ok then io.stderr:write(tostring(err) .. '\n'); vim.cmd('cquit 1') end"

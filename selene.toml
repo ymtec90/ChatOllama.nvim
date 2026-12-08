@@ -1,0 +1,6 @@
+std = "lua51+vim"
+
+# Context modules will be modernized and checked in Fase 4 of docs/PRD.md.
+exclude = [
+  "lua/chatollama/context/**",
+]

@@ -1,0 +1,26 @@
+name: Bug Report
+description: Reporte um problema no ChatOllama.nvim
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Descrição do Problema
+      description: Descreva o comportamento observado e o esperado.
+    validations:
+      required: true
+  - type: input
+    id: preset
+    attributes:
+      label: Preset & Hardware
+      placeholder: "Ex.: edge_8gb (hackintosh_i5_7300u_8gb), macOS Sequoia, 8 GB RAM"
+    validations:
+      required: true
+  - type: textarea
+    id: health
+    attributes:
+      label: Saída de `:checkhealth chatollama`
+      render: text
+    validations:
+      required: false

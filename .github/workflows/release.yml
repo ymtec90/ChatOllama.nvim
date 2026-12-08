@@ -1,0 +1,46 @@
+name: Release & Vimdoc
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+    steps:
+      - name: Run Release Please
+        id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  vimdoc:
+    name: Generate Vimdoc
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate doc/chatollama.txt via panvimdoc
+        uses: kdheepak/panvimdoc@v4.0.1
+        with:
+          vimdoc: chatollama
+          pandoc: README.md
+
+      - name: Commit generated vimdoc
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "docs(vimdoc): update doc/chatollama.txt [skip ci]"
+          file_pattern: doc/chatollama.txt

@@ -1,0 +1,36 @@
+name: Feature Request
+description: Sugira uma melhoria ou novo recurso para o ChatOllama.nvim
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Resumo da Proposta
+      description: Descreva o recurso desejado e o problema que ele resolve.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área Impactada
+      options:
+        - Presets & Hardware Edge (`edge_8gb` / `balanced_16gb`)
+        - Provedores & Liquid AI (`LFM3`, `d1`, `LFM2.5`)
+        - Templates de Prompts (`prompts/*.md`)
+        - UI Nativa (`sidebar`, `diff`, `winbar`, `picker`)
+        - Harness & Code Agent (`agent/`, `context/`)
+        - CI/CD & Documentação
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Alinhamento com os Princípios v2.0 (`docs/PRD.md`)
+      options:
+        - label: Não adiciona dependências obrigatórias (mantém zero deps para Neovim >= 0.10)
+          required: false
+        - label: Opera 100% offline-first (sem chamadas HTTP externas no fluxo padrão)
+          required: false
+        - label: Respeita orçamento de RAM/CPU para dispositivos de entrada (`i5-7300U` / 8 GB RAM)
+          required: false

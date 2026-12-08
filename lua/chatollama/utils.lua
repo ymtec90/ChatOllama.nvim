@@ -125,7 +125,10 @@ end
 
 function M.count_newlines_at_end(str)
   local start, stop = str:find("\n*$")
-  return (stop - start + 1) or 0
+  if not start or not stop then
+    return 0
+  end
+  return stop - start + 1
 end
 
 function M.replace_newlines_at_end(str, num)
@@ -149,7 +152,7 @@ function M.calculate_percentage_width(percentage)
 
   -- Remove the percent sign from the string
   local percent = tonumber(string.sub(percentage, 1, -2))
-  local editor_width = vim.api.nvim_get_option("columns")
+  local editor_width = vim.o.columns
 
   -- Calculate the percentage of the width
   local width = math.floor(editor_width * (percent / 100))
@@ -158,8 +161,10 @@ function M.calculate_percentage_width(percentage)
 end
 
 function M.match_indentation(input, output)
-  local input_indent = input:match("\n*([^\n]*)"):match("^(%s*)")
-  local output_indent = output:match("\n*([^\n]*)"):match("^(%s*)")
+  local first_in = input:match("\n*([^\n]*)") or ""
+  local first_out = output:match("\n*([^\n]*)") or ""
+  local input_indent = first_in:match("^(%s*)") or ""
+  local output_indent = first_out:match("^(%s*)") or ""
   if input_indent == output_indent then
     return output
   end
@@ -176,13 +181,13 @@ end
 
 M.modify_buf = function(bufnr, modify_func)
   if bufnr and vim.fn.bufexists(bufnr) == 1 then
-    local modifiable = vim.api.nvim_buf_get_option(bufnr, "modifiable")
+    local modifiable = vim.api.nvim_get_option_value("modifiable", { buf = bufnr })
     if not modifiable then
-      vim.api.nvim_buf_set_option(bufnr, "modifiable", true)
+      vim.api.nvim_set_option_value("modifiable", true, { buf = bufnr })
     end
     modify_func(bufnr)
     if not modifiable then
-      vim.api.nvim_buf_set_option(bufnr, "modifiable", false)
+      vim.api.nvim_set_option_value("modifiable", false, { buf = bufnr })
     end
   end
 end
