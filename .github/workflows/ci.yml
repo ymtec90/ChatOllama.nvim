@@ -20,6 +20,7 @@ jobs:
         uses: JohnnyMorganz/stylua-action@v4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          version: latest
           args: --check lua tests plugin
 
       - name: Install Selene
@@ -30,24 +31,25 @@ jobs:
       - name: Run Selene
         run: selene lua tests plugin
 
-      # Expand directories to include remaining `lua/chatollama/context` and `agent` modules in Fase 4
+      - name: Setup Neovim (for LuaLS runtime)
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+
+      - name: Export VIMRUNTIME for LuaLS
+        run: echo "VIMRUNTIME=$(nvim --headless -c 'io.write(vim.env.VIMRUNTIME)' -c 'qa!' 2>/dev/null)" >> "$GITHUB_ENV"
+
+      # Remove `lua/chatollama/context` from .luarc.json ignoreDir once Fase 4 modernizes context modules
       - name: Run LuaLS typecheck
-        uses: mrcjkb/lua-typecheck-action@v0
+        uses: mrcjkb/lua-typecheck-action@v1.1.0
         with:
           configpath: .luarc.json
           checklevel: Warning
           directories: |
+            lua
             tests
             plugin
-            lua/chatollama/presets
-            lua/chatollama/providers
-            lua/chatollama/prompts
-            lua/chatollama/ui
-            lua/chatollama/config.lua
-            lua/chatollama/health.lua
-            lua/chatollama/commands.lua
-            lua/chatollama/init.lua
-            lua/chatollama/utils.lua
 
   repo-hygiene:
     name: Repo Hygiene & Prompt Schema
