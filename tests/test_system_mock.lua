@@ -87,7 +87,7 @@ T["kill marks process as killed and returns signal code on exit"] = function()
     return done_obj ~= nil
   end, 10)
 
-  assert(done_obj)
+  assert(done_obj, "expected on_exit result object")
   expect.equality(streamed, false)
   expect.equality(done_obj.code, 143)
   expect.equality(done_obj.signal, 15)

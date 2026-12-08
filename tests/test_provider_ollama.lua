@@ -57,7 +57,7 @@ T["chat_stream buffers fragmented NDJSON, extracts tool_calls and metrics"] = fu
     return done_res ~= nil
   end, 10)
 
-  assert(done_res)
+  assert(done_res, "expected done_res")
   expect.equality(err_res, nil)
   expect.equality(#chunks, 2)
   expect.equality(done_res.content, "Hello Neovim")
@@ -158,7 +158,7 @@ T["embed, list_models, ps, show_model, unload, and decide work cleanly"] = funct
   vim.wait(500, function()
     return embed_res ~= nil
   end, 10)
-  assert(embed_res)
+  assert(embed_res, "expected embed_res")
   expect.equality(embed_res.ok, true)
   expect.equality(embed_res.embeddings, { { 0.1, 0.2 } })
 
@@ -179,7 +179,7 @@ T["embed, list_models, ps, show_model, unload, and decide work cleanly"] = funct
   vim.wait(500, function()
     return show_res ~= nil
   end, 10)
-  assert(show_res)
+  assert(show_res, "expected show_res")
   expect.equality(show_res.ok, true)
   expect.equality(show_res.info.context_length, 32768)
 
@@ -191,7 +191,7 @@ T["embed, list_models, ps, show_model, unload, and decide work cleanly"] = funct
   vim.wait(500, function()
     return unload_res ~= nil
   end, 10)
-  assert(unload_res)
+  assert(unload_res, "expected unload_res")
   expect.equality(unload_res.ok, true)
   local last_stdin = system_mock.calls[#system_mock.calls].opts.stdin
   expect.equality(last_stdin:match('"keep_alive":0') ~= nil, true)
@@ -201,7 +201,7 @@ T["embed, list_models, ps, show_model, unload, and decide work cleanly"] = funct
   ollama.decide({ input = "x" }, function(r)
     decide_res = r
   end)
-  assert(decide_res)
+  assert(decide_res, "expected decide_res")
   expect.equality(decide_res.ok, false)
 end
 

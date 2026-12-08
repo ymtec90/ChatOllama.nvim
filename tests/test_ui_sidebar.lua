@@ -65,7 +65,7 @@ T["renders messages, collapsible tool fold blocks, and input completion"] = func
 
   local input_win = sidebar.get_state().input_win
   local input_buf = sidebar.get_state().input_buf
-  assert(input_win and input_buf)
+  assert(input_win and input_buf, "expected input_win and input_buf")
   vim.api.nvim_set_current_win(input_win)
   vim.api.nvim_buf_set_lines(input_buf, 0, -1, false, { "check @f" })
   vim.api.nvim_win_set_cursor(input_win, { 1, 8 })

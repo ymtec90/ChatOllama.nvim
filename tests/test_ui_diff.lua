@@ -49,7 +49,7 @@ T["renders extmarks, navigates hunks, toggles unified view, and rejects without 
     end,
   })
 
-  assert(session)
+  assert(session, "expected diff session")
   expect.equality(session.is_open(), true)
   expect.equality(#session.get_hunks(), 2)
 
@@ -81,7 +81,7 @@ T["accept_hunk applies hunks individually and preserves native undo"] = function
       accepted = true
     end,
   })
-  assert(session)
+  assert(session, "expected diff session")
   expect.equality(#session.get_hunks(), 2)
 
   expect.equality(session.accept_hunk(1), true)
@@ -102,7 +102,7 @@ T["accept_all applies range atomically and vim undo restores original buffer"] =
     end_line = 3,
     new_lines = { "new_one", "new_two", "new_three" },
   })
-  assert(session)
+  assert(session, "expected diff session")
 
   expect.equality(session.accept_all(), true)
   expect.equality(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), {
@@ -137,14 +137,14 @@ T["reopening on same buffer closes previous session and restores pre-existing ke
     bufnr = target_buf,
     new_lines = { "line1", "changed1" },
   })
-  assert(s1)
+  assert(s1, "expected first diff session")
   expect.equality(s1.is_open(), true)
 
   local s2 = diff.open({
     bufnr = target_buf,
     new_lines = { "line1", "changed2" },
   })
-  assert(s2)
+  assert(s2, "expected second diff session")
   expect.equality(s1.is_open(), false)
   expect.equality(s2.is_open(), true)
 

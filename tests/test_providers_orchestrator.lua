@@ -95,7 +95,7 @@ T["check_ram_budget warns when model exceeds ram_budget_mb"] = function()
 
   local over_res = providers.check_ram_budget(4700, Config.options)
   expect.equality(over_res.ok, false)
-  assert(over_res.warning)
+  assert(over_res.warning, "expected ram budget warning")
   expect.equality(over_res.warning:match("2200 MB") ~= nil, true)
 end
 
@@ -157,7 +157,7 @@ T["openai_compat streams SSE chunks until [DONE]"] = function()
   vim.wait(500, function()
     return done_res ~= nil
   end, 10)
-  assert(done_res)
+  assert(done_res, "expected done_res")
   expect.equality(done_res.content, "Hi edge")
 end
 
@@ -197,7 +197,7 @@ T["chat_stream checks /api/ps and unloads pre-existing resident model in single_
   vim.wait(500, function()
     return done_res ~= nil
   end, 10)
-  assert(done_res)
+  assert(done_res, "expected done_res")
   expect.equality(unloaded_models, { "qwen2.5-coder:7b" })
   expect.equality(done_res.content, "ready")
   expect.equality(providers.state.active_model, "lfm3:1.7b-q4_K_M")
@@ -222,7 +222,7 @@ T["ensure_model_policy surfaces unload error and warns when unload fails"] = fun
     got_err = err
   end, { provider = failing_provider })
 
-  assert(got_err)
+  assert(got_err, "expected unload error")
   expect.equality(got_err:match("timeout") ~= nil, true)
   expect.equality(#warnings, 1)
   expect.equality(warnings[1].level, vim.log.levels.WARN)

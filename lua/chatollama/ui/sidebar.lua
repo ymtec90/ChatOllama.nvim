@@ -317,8 +317,8 @@ local function yank_code_block_at_cursor()
 end
 
 local function bind_keymaps()
-  local chat_buf = assert(state.chat_buf)
-  local input_buf = assert(state.input_buf)
+  local chat_buf = assert(state.chat_buf, "chat_buf not initialized")
+  local input_buf = assert(state.input_buf, "input_buf not initialized")
 
   for _, buf in ipairs({ chat_buf, input_buf }) do
     local opts = { buffer = buf, silent = true, nowait = true }
@@ -412,8 +412,8 @@ local function bind_keymaps()
 end
 
 local function configure_windows()
-  local chat_win = assert(state.chat_win)
-  local input_win = assert(state.input_win)
+  local chat_win = assert(state.chat_win, "chat_win not initialized")
+  local input_win = assert(state.input_win, "input_win not initialized")
 
   vim.api.nvim_set_option_value("wrap", true, { win = chat_win })
   vim.api.nvim_set_option_value("linebreak", true, { win = chat_win })
@@ -437,8 +437,8 @@ function M.open(opts)
   state.mode = opts.mode or state.mode or "chat"
 
   ensure_buffers()
-  local chat_buf = assert(state.chat_buf)
-  local input_buf = assert(state.input_buf)
+  local chat_buf = assert(state.chat_buf, "chat_buf not initialized")
+  local input_buf = assert(state.input_buf, "input_buf not initialized")
 
   if M.is_open() and state.input_win then
     vim.api.nvim_set_current_win(state.input_win)

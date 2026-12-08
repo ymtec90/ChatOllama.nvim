@@ -226,7 +226,7 @@ T["commands.dispatch run supports quick_fix strategy for code_readability_analys
     return #vim.fn.getqflist() == 2
   end, 10)
 
-  assert(sent_prompt)
+  assert(sent_prompt, "expected quick_fix request prompt")
   expect.equality(sent_prompt:match("1 local a = 1") ~= nil, true)
   local qf = vim.fn.getqflist()
   expect.equality(#qf, 2)

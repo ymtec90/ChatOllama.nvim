@@ -37,7 +37,7 @@ T["resolve_name"]["returns error on unknown preset"] = function()
   local name, err = presets.resolve_name("ultra_64gb")
   expect.equality(name, nil)
   expect.no_equality(err, nil)
-  assert(err)
+  assert(err, "expected error for unknown preset")
   expect.equality(err:match("Unknown preset") ~= nil, true)
 end
 

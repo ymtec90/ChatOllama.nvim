@@ -55,7 +55,7 @@ end
 T["winbar.apply sets window winbar option and escapes percent signs"] = function()
   local winid = vim.api.nvim_get_current_win()
   local applied = winbar.apply(winid, { model = "lfm3:100%", ctx_used = 200, ctx_max = 4096 })
-  assert(applied)
+  assert(applied, "expected winbar to be applied")
   local raw = vim.api.nvim_get_option_value("winbar", { win = winid })
   expect.equality(raw:match("lfm3:100%%%%") ~= nil, true)
 
@@ -134,7 +134,7 @@ T["picker.select supports optional fzf-lua adapter with previewer"] = function()
     fzf_exec = function(labels, opts)
       fzf_exec_called = true
       expect.equality(#labels, 2)
-      assert(opts.previewer)
+      assert(opts.previewer, "expected fzf-lua previewer")
       opts.previewer:populate_preview_buf(labels[2])
       opts.actions["default"]({ labels[2] })
     end,
@@ -199,7 +199,7 @@ T["picker.select supports optional telescope adapter with previewer"] = function
       return {
         find = function()
           telescope_called = true
-          assert(opts.previewer)
+          assert(opts.previewer, "expected telescope previewer")
           opts.previewer.define_preview({ state = { bufnr = preview_buf } }, selected_entry)
           opts.attach_mappings(0)
         end,

@@ -67,7 +67,7 @@ T["list formats items and dispatches selected template"] = function()
 
   expect.equality(#formatted, 21)
   expect.equality(formatted[1]:match("^%[builtin%] ") ~= nil, true)
-  assert(selected)
+  assert(selected, "expected a selected prompt template")
   expect.equality(selected.id, formatted[1]:match("^%[builtin%] ([a-z0-9_]+)"))
 end
 
@@ -93,22 +93,22 @@ T["dispatch supports new, edit (copy-on-write), clone, reset, and delete"] = fun
 
   editor.dispatch("new", {}, opts)
   local created = store.get("my_agent_tpl")
-  assert(created)
+  assert(created, "expected created template")
   expect.equality(created.meta.category, "agent")
 
   editor.dispatch("edit", { "fix_bugs" }, opts)
   local cow = store.get("fix_bugs")
-  assert(cow)
+  assert(cow, "expected copy-on-write template")
   expect.equality(cow.source_layer, "user")
 
   editor.dispatch("clone", { "fix_bugs", "fix_bugs_strict" }, opts)
   local cloned = store.get("fix_bugs_strict")
-  assert(cloned)
+  assert(cloned, "expected cloned template")
   expect.equality(cloned.id, "fix_bugs_strict")
 
   editor.dispatch("reset", { "fix_bugs" }, opts)
   local restored = store.get("fix_bugs")
-  assert(restored)
+  assert(restored, "expected restored builtin template")
   expect.equality(restored.source_layer, "builtin")
 
   editor.dispatch("delete", { "my_agent_tpl" }, opts)

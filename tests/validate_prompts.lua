@@ -132,7 +132,7 @@ if is_cli_entry() then
   local ok, errors = M.validate_dir(dir)
   if not ok then
     for _, err in ipairs(errors) do
-      io.stderr:write("ERROR: " .. err .. "\n")
+      vim.api.nvim_err_writeln("ERROR: " .. err)
     end
     vim.cmd("cquit 1")
   else
@@ -140,7 +140,7 @@ if is_cli_entry() then
     if vim.fn.isdirectory(dir) == 1 then
       count = #vim.fn.globpath(dir, "**/*.md", false, true)
     end
-    io.stdout:write(string.format("Prompt validation OK (%d template(s) checked in %s)\n", count, dir))
+    io.write(string.format("Prompt validation OK (%d template(s) checked in %s)\n", count, dir))
   end
 end
 
