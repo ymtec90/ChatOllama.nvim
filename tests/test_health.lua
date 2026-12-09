@@ -198,4 +198,89 @@ T["reports error when Ollama daemon is unreachable"] = function()
   expect.equality(events.error[1]:match("Ollama unreachable") ~= nil, true)
 end
 
+T["reports Liquid AI Level A when decision and embed are healthy"] = function()
+  vim.env.OLLAMA_KV_CACHE_TYPE = "q8_0"
+  vim.env.OLLAMA_FLASH_ATTENTION = "1"
+  vim.env.OLLAMA_MAX_LOADED_MODELS = "1"
+  vim.env.OLLAMA_NUM_PARALLEL = "1"
+  Config.setup({
+    preset = "edge_8gb",
+    providers = { decision = { enabled = true } },
+    models = {
+      embed = { enabled = true, model = "lfm2.5-embedding:350m" },
+      router = { enabled = true, model = "d1-omni:600m" },
+    },
+  })
+  local events = capture_health()
+
+  ---@diagnostic disable-next-line: duplicate-set-field
+  vim.uv.os_uname = function()
+    return { sysname = "Linux" }
+  end
+  ---@diagnostic disable-next-line: duplicate-set-field
+  vim.fn.executable = function()
+    return 1
+  end
+
+  system_mock.install(function(cmd)
+    local url = cmd[#cmd]
+    if url:match("/api/tags$") then
+      return {
+        code = 0,
+        stdout = '{"models":[{"name":"lfm3:1.7b-q4_K_M","size":1153433600},{"name":"lfm2.5-embedding:350m","size":367001600}]}',
+      }
+    elseif url:match("/api/ps$") then
+      return { code = 0, stdout = '{"models":[]}' }
+    elseif url:match("/health$") then
+      return { code = 0, stdout = '{"status":"ok"}' }
+    end
+    return { code = 0, stdout = "" }
+  end)
+
+  health.check()
+  local infos = table.concat(events.info, "\n")
+  local oks = table.concat(events.ok, "\n")
+  expect.equality(events.warn, {})
+  expect.equality(infos:match("Liquid AI Fallback Level: A") ~= nil, true)
+  expect.equality(oks:match("Decision provider %(d1/encoder%) reachable") ~= nil, true)
+end
+
+T["health reports disabled router cleanly when decision is enabled but router model is disabled"] = function()
+  Config.setup({
+    preset = "edge_8gb",
+    providers = { decision = { enabled = true } },
+    models = {
+      router = { enabled = false, model = "d1-omni:600m" },
+    },
+  })
+  local events = capture_health()
+
+  ---@diagnostic disable-next-line: duplicate-set-field
+  vim.uv.os_uname = function()
+    return { sysname = "Linux" }
+  end
+  ---@diagnostic disable-next-line: duplicate-set-field
+  vim.fn.executable = function()
+    return 1
+  end
+
+  system_mock.install(function(cmd)
+    local url = cmd[#cmd]
+    if url:match("/api/tags$") then
+      return { code = 0, stdout = '{"models":[{"name":"lfm3:1.7b-q4_K_M","size":1153433600}]}' }
+    elseif url:match("/api/ps$") then
+      return { code = 0, stdout = '{"models":[]}' }
+    elseif url:match("/health$") then
+      return { code = 0, stdout = '{"status":"ok"}' }
+    end
+    return { code = 0, stdout = "" }
+  end)
+
+  health.check()
+  local infos = table.concat(events.info, "\n")
+  local oks = table.concat(events.ok, "\n")
+  expect.equality(infos:match("Role 'router' disabled %(d1%-omni:600m%)") ~= nil, true)
+  expect.equality(oks:match("Role 'router': d1%-omni:600m via decision provider"), nil)
+end
+
 return T

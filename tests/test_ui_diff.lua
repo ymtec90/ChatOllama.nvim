@@ -133,9 +133,13 @@ T["reopening on same buffer closes previous session and restores pre-existing ke
   local other_buf = make_editable_buffer({ "other" })
   expect.equality(vim.api.nvim_get_current_buf(), other_buf)
 
+  local s1_rejected = false
   local s1 = diff.open({
     bufnr = target_buf,
     new_lines = { "line1", "changed1" },
+    on_reject = function()
+      s1_rejected = true
+    end,
   })
   assert(s1, "expected first diff session")
   expect.equality(s1.is_open(), true)
@@ -145,6 +149,7 @@ T["reopening on same buffer closes previous session and restores pre-existing ke
     new_lines = { "line1", "changed2" },
   })
   assert(s2, "expected second diff session")
+  expect.equality(s1_rejected, true)
   expect.equality(s1.is_open(), false)
   expect.equality(s2.is_open(), true)
 

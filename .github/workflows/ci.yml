@@ -40,7 +40,6 @@ jobs:
       - name: Export VIMRUNTIME for LuaLS
         run: echo "VIMRUNTIME=$(nvim --headless -c 'io.write(vim.env.VIMRUNTIME)' -c 'qa!' 2>/dev/null)" >> "$GITHUB_ENV"
 
-      # Remove `lua/chatollama/context` from .luarc.json ignoreDir once Fase 4 modernizes context modules
       - name: Run LuaLS typecheck
         uses: mrcjkb/lua-typecheck-action@v1.1.0
         with:

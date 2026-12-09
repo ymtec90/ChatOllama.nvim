@@ -1,0 +1,187 @@
+*chatollama.txt*  Edge-First Harness, Code Agent & Native UI for Neovim >= 0.10
+
+==============================================================================
+CONTENTS                                                 *chatollama-contents*
+
+  1. Introduction ......................................... |chatollama|
+  2. Requirements & Setup ................................. |chatollama-setup|
+  3. Edge Hardware Presets ................................ |chatollama-presets|
+  4. Liquid AI Orchestration & Fallbacks .................. |chatollama-liquid|
+  5. Commands & Keymaps ................................... |chatollama-commands|
+  6. Embedded Prompt Templates ............................ |chatollama-prompts|
+  7. Code Agent & Security Policy ......................... |chatollama-agent|
+  8. Healthcheck .......................................... |chatollama-health|
+  9. Migration From v1 .................................... |chatollama-migration|
+
+==============================================================================
+1. INTRODUCTION                                                   *chatollama*
+
+`ChatOllama.nvim` v2.0 is a 100% offline-first, zero-dependency Neovim (`>= 0.10`)
+harness and Code Agent built for local Ollama APIs and Liquid AI edge models
+(`LFM3`, `LFM2.5-embedding`, `d1`, `LFM2.5-encoder`).
+
+- Zero mandatory plugin dependencies (`nui.nvim`, `plenary.nvim`, and
+  `telescope.nvim` are removed; `snacks.picker`, `fzf-lua`, and `telescope`
+  remain optional adapters via `vim.ui.select`).
+- Native `vim.system()` subprocess transport with NDJSON streaming.
+- Strictly workspace-confined agent tools with 3-level security gates.
+
+==============================================================================
+2. REQUIREMENTS & SETUP                                     *chatollama-setup*
+
+Requirements:
+- Neovim `>= 0.10.0`
+- `curl` in `PATH`
+- Local `ollama` daemon (`http://127.0.0.1:11434`)
+- Optional: `ripgrep` (`rg`) for fast `@search:` and `search_grep`
+
+Minimal setup (defaults to `edge_8gb` preset): >lua
+  require("chatollama").setup({
+    preset = "edge_8gb", -- alias: "hackintosh_i5_7300u_8gb"
+  })
+<
+
+Full example: >lua
+  require("chatollama").setup({
+    preset = "edge_8gb",
+    low_power = false,
+    models = {
+      chat = { model = "lfm3:1.7b-q4_K_M", temperature = 0.2 },
+      edit = { model = "lfm3:1.7b-q4_K_M", temperature = 0.1 },
+      agent = { model = "lfm3:1.7b-q4_K_M", temperature = 0.15 },
+      embed = { model = "lfm2.5-embedding:350m", enabled = false },
+      router = { model = "d1-omni:600m", enabled = false },
+    },
+    prompts = {
+      enable_project_dir = false,
+    },
+    ui = {
+      layout = "sidebar",
+      width = 0.42,
+      show_winbar = true,
+      picker = "auto",
+    },
+  })
+<
+
+==============================================================================
+3. EDGE HARDWARE PRESETS                                  *chatollama-presets*
+
+`edge_8gb` (alias `hackintosh_i5_7300u_8gb`):
+Calibrated for Intel Core `i5-7300U` (2 physical cores / 4 HT threads, 15W TDP,
+AVX2 CPU-only) with 8 GB RAM:
+- `num_thread = 2` (matches physical cores to avoid HT AVX2/L3 contention)
+- `num_batch = 64`, `num_ctx = 4096` (`2048` when `low_power = true`)
+- `max_output_tokens = 768`, `keep_alive = "45s"`, `ram_budget_mb = 2200`
+- `memory_policy = "single_active"` (unloads previous model with `keep_alive = 0`)
+- `agent.max_steps = 5`, `agent.rag.auto_index = false`
+
+`balanced_16gb`:
+For 4-8 physical core systems with 16 GB+ RAM (`coexist_embed`, `num_ctx = 8192`,
+`num_batch = 256`, `keep_alive = "5m"`, `ram_budget_mb = 8192`).
+
+`custom`:
+User-defined parameters with full control.
+
+==============================================================================
+4. LIQUID AI ORCHESTRATION & FALLBACKS                     *chatollama-liquid*
+
+ChatOllama operates across three automatic fallback levels:
+
+- **Level A**: `LFM3` (`chat`/`agent`/`edit`) + `LFM2.5-embedding` (`embed` on
+  demand via `/api/embed`) + `d1`/`LFM2.5-encoder` (`providers.decision` opt-in).
+- **Level B**: `LFM3` + `LFM2.5-embedding` (deterministic Lua routing + vector
+  `@search:` via `context/rag.lua`).
+- **Level C**: `LFM3` (or any single Ollama model) using `rg`/`grep` + LSP +
+  buffer/selection without model swapping.
+
+When `memory_policy = "single_active"`, switching between `embed`, `router`, and
+`chat` unloads the previously active model (`keep_alive = 0`) and updates the
+winbar status indicator (`[unloading ... -> loading ...]`).
+
+==============================================================================
+5. COMMANDS & KEYMAPS                                    *chatollama-commands*
+
+Unified command: `:ChatOllama <subcommand>`
+
+  `:ChatOllama` / `:ChatOllama chat [prompt]`  Toggle Markdown sidebar or send
+  `:ChatOllama agent [prompt]`                Start Code Agent session
+  `:[range]ChatOllama edit [instruction]`     Inline diff edit on range/buffer
+  `:[range]ChatOllama run [id] [args]`        Execute embedded/custom template
+  `:ChatOllama prompt <subcmd>`               `list|new|edit|clone|reset|delete`
+  `:ChatOllama preset [name]`                 Inspect or switch runtime preset
+  `:ChatOllama models`                        Pick model (`/api/tags` + `/api/ps`)
+  `:ChatOllama status`                        Show telemetry and fallback level
+  `:ChatOllama stop`                          Cancel stream and unload active
+
+Sidebar keymaps:
+  `<C-s>` / `<CR>`  Send prompt (`@file:`, `@buffer`, `@selection`, `@lsp`,
+                    `@diagnostics`, `@project`, `@search:`, `/clear`, `/stop`,
+                    `/agent`, `/chat`, `/preset`)
+  `<C-Space>`       Complete `@refs` and `/commands`
+  `<C-p>` / `<C-n>` Prompt history navigation
+  `gl`              Toggle sidebar <-> float layout
+  `gc`              Clear conversation
+  `<C-c>`           Stop generation
+  `q`               Close windows
+  `]c` / `[c` / `y` Navigate / copy code blocks (`+` register)
+
+Inline diff keymaps (`ui/diff.lua`):
+  `a` / `A`         Accept current hunk / accept all (atomic `u` undo)
+  `r`               Reject changes
+  `d`               Toggle unified diff view
+  `]h` / `[h`       Next / previous hunk
+  `e`               Refine edit instruction
+
+==============================================================================
+6. EMBEDDED PROMPT TEMPLATES                              *chatollama-prompts*
+
+Templates live offline as Markdown + YAML frontmatter in 3 precedence layers:
+1. `builtin` (`prompts/<category>/<id>.md`)
+2. `user` (`stdpath("config")/chatollama/prompts/<category>/<id>.md`)
+3. `project` (`.chatollama/prompts/`, opt-in via `prompts.enable_project_dir`)
+
+Editing a builtin template performs automatic copy-on-write to the `user` layer.
+Saving (`BufWritePost`) hot-reloads the catalog and validates frontmatter via
+`vim.diagnostic`.
+
+==============================================================================
+7. CODE AGENT & SECURITY POLICY                             *chatollama-agent*
+
+Closed MVP toolset (`lua/chatollama/agent/tools/`):
+- Level 1 (auto, workspace-confined): `read_file` (150L/6KB), `search_grep`
+  (30 matches), `list_files` (depth <= 3, 80 entries), `diagnostics_lsp` (25).
+- Level 2 (diff preview + approval): `edit_buffer_diff` (via `ui/diff.lua`,
+  preserves native `u` undo).
+- Level 3 (explicit confirmation + denylist): `run_shell` (`timeout = 15s`,
+  4 KB head+tail output truncation).
+
+Context Budget (`num_ctx`):
+Proportional split (~20% system+tools, ~40% `@refs`+tool outputs, ~20% sliding
+history window, ~20% `max_output_tokens` reserve).
+
+==============================================================================
+8. HEALTHCHECK                                             *chatollama-health*
+
+Run `:checkhealth chatollama` to verify:
+- Neovim `>= 0.10.0`, `curl`, `rg`, `git`
+- Physical/logical CPU cores, free RAM, swap usage
+- Recommended `edge_8gb` Ollama env vars (`OLLAMA_KV_CACHE_TYPE=q8_0`,
+  `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_MAX_LOADED_MODELS=1`,
+  `OLLAMA_NUM_PARALLEL=1`)
+- Ollama `/api/tags`, `/api/ps`, `ram_budget_mb`, `providers.decision` and
+  active Liquid AI Fallback Level (`A`/`B`/`C`).
+
+==============================================================================
+9. MIGRATION FROM V1                                    *chatollama-migration*
+
+Temporary `vim.deprecate()` shims remain active during v2.0 (planned removal in
+v2.1):
+- `openai_params` -> `models.chat`
+- `openai_edit_params` -> `models.edit`
+- `:ChatOllamaActAs` -> `:ChatOllama prompt list`
+- `:ChatOllamaRun` -> `:ChatOllama run`
+- `:ChatOllamaEditWithInstructions` -> `:ChatOllama edit`
+- `:ChatOllamaCompleteCode` -> `:ChatOllama run complete_code`
+
+vim:tw=78:ts=8:ft=help:norl:

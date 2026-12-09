@@ -146,4 +146,115 @@ T["stop cancels active stream safely"] = function()
   expect.equality(st.status, "stopped")
 end
 
+T["sidebar resolves @buffer against source_buf rather than empty input_buf"] = function()
+  local code_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_set_current_buf(code_buf)
+  vim.api.nvim_buf_set_lines(code_buf, 0, -1, false, { "local from_code_buf = 123" })
+
+  local captured_user_msg = nil
+  system_mock.install(function(cmd, opts)
+    local url = cmd[#cmd]
+    if url:match("/api/ps$") then
+      return { code = 0, stdout = '{"models":[]}' }
+    end
+    local body = vim.json.decode(opts.stdin)
+    captured_user_msg = body
+      and body.messages
+      and body.messages[#body.messages]
+      and body.messages[#body.messages].content
+    return {
+      code = 0,
+      chunks = { '{"message":{"content":"Got buffer"}}\n', '{"done":true}\n' },
+    }
+  end)
+
+  sidebar.open({ mode = "chat" })
+  sidebar.send("Inspect @buffer")
+
+  vim.wait(500, function()
+    local st = sidebar.get_state()
+    return st.active_stream == nil and #st.messages >= 2
+  end, 10)
+
+  sidebar.close()
+  vim.api.nvim_buf_delete(code_buf, { force = true })
+  assert(captured_user_msg, "expected outgoing user message")
+  expect.equality(captured_user_msg:match("from_code_buf = 123") ~= nil, true)
+end
+
+T["winbar updates ctx from prompt_eval_count and renders RAM telemetry"] = function()
+  system_mock.install(function(cmd)
+    local url = cmd[#cmd]
+    if url:match("/api/ps$") then
+      return { code = 0, stdout = '{"models":[{"name":"lfm3:1.7b-q4_K_M","size":1363148800}]}' }
+    elseif url:match("/api/chat$") then
+      return {
+        code = 0,
+        chunks = {
+          '{"message":{"role":"assistant","content":"Done"}}\n',
+          '{"done":true,"prompt_eval_count":1300,"eval_count":100,"eval_duration":500000000}\n',
+        },
+      }
+    end
+    return { code = 1 }
+  end)
+
+  sidebar.open()
+  sidebar.send("Explain")
+
+  vim.wait(500, function()
+    local st = sidebar.get_state()
+    return st.active_stream == nil and #st.messages >= 2
+  end, 10)
+
+  local st = sidebar.get_state()
+  local wb = vim.api.nvim_get_option_value("winbar", { win = st.chat_win })
+  expect.equality(wb:match("ctx 1%.4k/4%.1k") ~= nil, true)
+  expect.equality(wb:match("RAM ~1%.3 GB") ~= nil, true)
+end
+
+T["agent mode winbar restores step status after on_transition and on_chunk"] = function()
+  local seen_statuses = {}
+  local orig_set_status = sidebar.set_status
+  ---@diagnostic disable-next-line: duplicate-set-field
+  sidebar.set_status = function(text)
+    table.insert(seen_statuses, text)
+    orig_set_status(text)
+  end
+
+  providers.state.active_model = "old-embed:350m"
+  providers.state.active_provider = "ollama"
+
+  system_mock.install(function(cmd, opts)
+    local url = cmd[#cmd]
+    if url:match("/api/ps$") then
+      return { code = 0, stdout = '{"models":[]}' }
+    end
+    local body = opts.stdin and vim.json.decode(opts.stdin) or nil
+    if body and body.keep_alive == 0 then
+      return { code = 0, stdout = '{"done":true}' }
+    end
+    return {
+      code = 0,
+      chunks = {
+        '{"message":{"role":"assistant","content":"Answer"}}\n',
+        '{"done":true,"eval_count":5,"eval_duration":500000000}\n',
+      },
+    }
+  end)
+
+  sidebar.open({ mode = "agent" })
+  sidebar.send("Fix bug", { role = "agent" })
+
+  vim.wait(500, function()
+    local st = sidebar.get_state()
+    return st.active_stream == nil and #st.messages >= 2
+  end, 10)
+
+  sidebar.set_status = orig_set_status
+  local joined = table.concat(seen_statuses, "|")
+  expect.equality(joined:match("unloading old%-embed:350m %-> loading") ~= nil, true)
+  expect.equality(joined:match("agent step 1/5") ~= nil, true)
+end
+
 return T

@@ -1,13 +1,31 @@
-local M = {}
-
 local Config = require("chatollama.config")
 
--- Get the word under cursor
+local M = {}
+
+local SEVERITY_MAP = {
+  error = vim.diagnostic.severity.ERROR,
+  warn = vim.diagnostic.severity.WARN,
+  warning = vim.diagnostic.severity.WARN,
+  info = vim.diagnostic.severity.INFO,
+  hint = vim.diagnostic.severity.HINT,
+}
+
+local SEVERITY_LABEL = {
+  [vim.diagnostic.severity.ERROR] = "ERROR",
+  [vim.diagnostic.severity.WARN] = "WARN",
+  [vim.diagnostic.severity.INFO] = "INFO",
+  [vim.diagnostic.severity.HINT] = "HINT",
+}
+
+---@return string
 local function get_word_under_cursor()
   return vim.fn.expand("<cword>")
 end
 
--- Read lines from a file
+---@param file string
+---@param start_line integer
+---@param end_line integer
+---@return string?
 local function read_file_lines(file, start_line, end_line)
   local lines = {}
   local f = io.open(file, "r")
@@ -30,7 +48,9 @@ local function read_file_lines(file, start_line, end_line)
   return table.concat(lines, "\n")
 end
 
--- Extract definition content from location
+---@param location table
+---@param max_lines integer
+---@return { content?: string, file: string, line: integer }?
 local function extract_definition(location, max_lines)
   local uri = location.uri or location.targetUri
   local range = location.range or location.targetSelectionRange or location.targetRange
@@ -40,12 +60,10 @@ local function extract_definition(location, max_lines)
   end
 
   local file = vim.uri_to_fname(uri)
-  local start_line = range.start.line + 1 -- LSP is 0-indexed
+  local start_line = range.start.line + 1
 
-  -- Read up to max_lines from the definition start
   local content = read_file_lines(file, start_line, start_line + max_lines - 1)
 
-  -- Get relative path for display
   local cwd = vim.fn.getcwd()
   local relative_path = file
   if vim.startswith(file, cwd) then
@@ -59,8 +77,7 @@ local function extract_definition(location, max_lines)
   }
 end
 
--- Get LSP definition context for symbol under cursor
--- Calls callback with item or nil
+---@param callback? fun(item: table?)
 function M.get_context(callback)
   local bufnr = vim.api.nvim_get_current_buf()
   local word = get_word_under_cursor()
@@ -73,7 +90,6 @@ function M.get_context(callback)
     return
   end
 
-  -- Check if LSP is attached
   local clients = vim.lsp.get_clients({ bufnr = bufnr })
   if #clients == 0 then
     vim.notify("No LSP client attached to buffer", vim.log.levels.WARN)
@@ -83,7 +99,8 @@ function M.get_context(callback)
     return
   end
 
-  local params = vim.lsp.util.make_position_params()
+  local encoding = clients[1] and clients[1].offset_encoding or "utf-8"
+  local params = vim.lsp.util.make_position_params(0, encoding)
 
   vim.lsp.buf_request(bufnr, "textDocument/definition", params, function(err, result, _, _)
     if err then
@@ -102,17 +119,15 @@ function M.get_context(callback)
       return
     end
 
-    -- Handle both single result and array
     local location = result
     if type(result) == "table" and result[1] then
       location = result[1]
     end
 
-    local max_lines = Config.options.context and Config.options.context.lsp and Config.options.context.lsp.max_lines
-      or 50
+    local lsp_cfg = Config.options and Config.options.context and Config.options.context.lsp
+    local max_lines = (lsp_cfg and lsp_cfg.max_lines) or 50
 
     local definition = extract_definition(location, max_lines)
-
     if not definition or not definition.content then
       vim.notify("Could not read definition for: " .. word, vim.log.levels.WARN)
       if callback then
@@ -133,6 +148,56 @@ function M.get_context(callback)
       callback(item)
     end
   end)
+end
+
+---@param opts? { bufnr?: integer, severity?: string|integer, limit?: integer }
+---@return { items: table[], truncated: boolean, total: integer, formatted: string }
+function M.get_diagnostics(opts)
+  opts = opts or {}
+  local limit = math.max(1, math.floor(tonumber(opts.limit) or 25))
+  local diag_opts = {}
+
+  if type(opts.severity) == "string" then
+    local mapped = SEVERITY_MAP[opts.severity:lower()]
+    if mapped then
+      diag_opts.severity = mapped
+    end
+  elseif type(opts.severity) == "number" then
+    diag_opts.severity = opts.severity
+  end
+
+  local raw = vim.diagnostic.get(opts.bufnr, diag_opts)
+  local total = #raw
+  local items = {}
+  local lines = {}
+
+  for i = 1, math.min(total, limit) do
+    local d = raw[i]
+    local fname = d.bufnr and vim.api.nvim_buf_is_valid(d.bufnr) and vim.api.nvim_buf_get_name(d.bufnr) or ""
+    if fname == "" then
+      fname = string.format("buf:%s", tostring(d.bufnr))
+    end
+    local sev = SEVERITY_LABEL[d.severity] or "INFO"
+    local line_no = (d.lnum or 0) + 1
+    local col_no = (d.col or 0) + 1
+    local entry = {
+      file = fname,
+      line = line_no,
+      col = col_no,
+      severity = sev,
+      source = d.source or "",
+      message = d.message or "",
+    }
+    table.insert(items, entry)
+    table.insert(lines, string.format("[%s] %s:%d:%d %s", sev, fname, line_no, col_no, entry.message))
+  end
+
+  return {
+    items = items,
+    total = total,
+    truncated = total > limit,
+    formatted = #lines > 0 and table.concat(lines, "\n") or "No diagnostics found.",
+  }
 end
 
 return M

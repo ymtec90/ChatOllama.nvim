@@ -86,7 +86,7 @@ function M.open(opts)
   end
 
   if active_sessions[bufnr] and active_sessions[bufnr].is_open() then
-    active_sessions[bufnr].close()
+    active_sessions[bufnr].reject()
   end
 
   local current_idx = 1

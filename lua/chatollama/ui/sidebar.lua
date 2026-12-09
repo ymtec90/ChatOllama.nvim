@@ -9,6 +9,7 @@ local M = {}
 ---  chat_win: integer?,
 ---  input_buf: integer?,
 ---  input_win: integer?,
+---  source_buf: integer?,
 ---  layout: "sidebar"|"float",
 ---  mode: "chat"|"agent",
 ---  messages: table[],
@@ -18,12 +19,15 @@ local M = {}
 ---  streaming_header_written: boolean,
 ---  status: string?,
 ---  last_metrics: table?,
+---  last_ctx_used: integer?,
+---  last_ram_mb: number?,
 ---}
 local state = {
   chat_buf = nil,
   chat_win = nil,
   input_buf = nil,
   input_win = nil,
+  source_buf = nil,
   layout = "sidebar",
   mode = "chat",
   messages = {},
@@ -33,6 +37,8 @@ local state = {
   streaming_header_written = false,
   status = nil,
   last_metrics = nil,
+  last_ctx_used = nil,
+  last_ram_mb = nil,
 }
 
 local COMPLETE_SUGGESTIONS = {
@@ -114,15 +120,26 @@ function M.update_winbar(extra)
   local role = state.mode == "agent" and "agent" or "chat"
   local model_cfg = (cfg.models and cfg.models[role]) or {}
 
+  if extra.ctx_used ~= nil then
+    state.last_ctx_used = extra.ctx_used
+  end
+  if extra.ram_mb ~= nil then
+    state.last_ram_mb = extra.ram_mb
+  end
+
+  local resolved_ram_mb = extra.ram_mb
+    or state.last_ram_mb
+    or (providers.state and providers.state.last_resident_ram_mb)
+
   winbar.apply(state.chat_win, {
     preset = cfg.preset or Config.active_preset,
     role = role,
     model = extra.model or model_cfg.model,
-    ctx_used = extra.ctx_used or estimate_ctx_tokens(),
+    ctx_used = extra.ctx_used or state.last_ctx_used or estimate_ctx_tokens(),
     ctx_max = inf.num_ctx or 4096,
     tokens_per_second = extra.tokens_per_second or (state.last_metrics and state.last_metrics.tokens_per_second),
     ram_gb = extra.ram_gb,
-    ram_mb = extra.ram_mb,
+    ram_mb = resolved_ram_mb,
     status = extra.status ~= nil and extra.status or state.status,
   })
 end
@@ -436,7 +453,11 @@ function M.open(opts)
   state.layout = opts.layout or state.layout or ui_cfg.layout or "sidebar"
   state.mode = opts.mode or state.mode or "chat"
 
+  local cur_buf = vim.api.nvim_get_current_buf()
   ensure_buffers()
+  if cur_buf ~= state.chat_buf and cur_buf ~= state.input_buf and vim.api.nvim_buf_is_valid(cur_buf) then
+    state.source_buf = cur_buf
+  end
   local chat_buf = assert(state.chat_buf, "chat_buf not initialized")
   local input_buf = assert(state.input_buf, "input_buf not initialized")
 
@@ -525,6 +546,7 @@ end
 
 function M.clear()
   state.messages = {}
+  state.last_ctx_used = nil
   state.streaming_header_written = false
   if state.chat_buf and vim.api.nvim_buf_is_valid(state.chat_buf) then
     vim.api.nvim_set_option_value("modifiable", true, { buf = state.chat_buf })
@@ -544,7 +566,7 @@ function M.stop()
 end
 
 ---@param text string
----@param opts? { role?: "chat"|"agent"|"edit", system_prompt?: string }
+---@param opts? { role?: "chat"|"agent"|"edit", system_prompt?: string, bufnr?: integer, tools?: string[], temperature?: number, max_output_tokens?: integer }
 function M.send(text, opts)
   opts = opts or {}
   if not text or vim.trim(text) == "" then
@@ -599,36 +621,185 @@ function M.send(text, opts)
   state.streaming_header_written = false
   M.set_status("streaming")
 
-  local api_messages = {}
-  for _, msg in ipairs(state.messages) do
-    table.insert(api_messages, { role = msg.role, content = msg.content })
+  local role = opts.role or (state.mode == "agent" and "agent" or "chat")
+  local cfg = Config.options or {}
+  local inf = cfg.inference or {}
+
+  if role == "agent" then
+    local prior_history = {}
+    for i = 1, #state.messages - 1 do
+      local m = state.messages[i]
+      table.insert(prior_history, { role = m.role, content = m.content })
+    end
+
+    local agent = require("chatollama.agent")
+    local streamed_any = false
+    local current_step_status = "streaming"
+    state.active_stream = agent.run({
+      prompt = text,
+      history = prior_history,
+      system_prompt = opts.system_prompt,
+      bufnr = opts.bufnr or state.source_buf,
+      tools = opts.tools,
+      temperature = opts.temperature,
+      max_output_tokens = opts.max_output_tokens,
+    }, {
+      on_transition = function(msg)
+        M.set_status(msg)
+      end,
+      on_step = function(step, max_steps, stats)
+        if stats and stats.total_tokens then
+          state.last_ctx_used = stats.total_tokens
+        end
+        current_step_status = string.format("agent step %d/%d", step, max_steps)
+        M.set_status(current_step_status)
+      end,
+      on_chunk = function(c)
+        if c and c.content and c.content ~= "" then
+          if state.status ~= current_step_status then
+            M.set_status(current_step_status)
+          end
+          streamed_any = true
+          M.append_stream_chunk(c.content)
+        end
+      end,
+      on_tool_call = function(tc)
+        local ok_enc, args_str = pcall(vim.json.encode, tc.arguments or {})
+        M.append_tool_block(tc.name, ok_enc and args_str or "{}", "call")
+        M.set_status("tool:" .. tostring(tc.name))
+      end,
+      on_tool_result = function(tc, res)
+        local body = res.ok and (res.content or "ok") or ("ERROR: " .. tostring(res.error or "failed"))
+        M.append_tool_block(tc.name, body, "output")
+        state.streaming_header_written = false
+      end,
+      on_done = function(res)
+        state.active_stream = nil
+        state.streaming_header_written = false
+        local final_text = res.content or ""
+        if res.reason and res.reason ~= "completed" then
+          if streamed_any then
+            if final_text ~= "" then
+              table.insert(state.messages, { role = "assistant", content = final_text })
+            end
+            M.append_message("system", string.format("Agent stopped (%s).", res.reason))
+          elseif final_text ~= "" then
+            M.append_message("system", final_text)
+          end
+        elseif final_text ~= "" then
+          table.insert(state.messages, { role = "assistant", content = final_text })
+        end
+        if res.metrics and (res.metrics.prompt_eval_count or 0) > 0 then
+          state.last_ctx_used = (res.metrics.prompt_eval_count or 0) + (res.metrics.eval_count or 0)
+        end
+        state.last_metrics = res.metrics
+        state.status = nil
+        M.update_winbar({
+          ctx_used = state.last_ctx_used,
+          tokens_per_second = res.metrics and res.metrics.tokens_per_second,
+          status = "",
+        })
+      end,
+      on_error = function(err)
+        state.active_stream = nil
+        state.streaming_header_written = false
+        M.append_message("system", "Error: " .. tostring(err))
+        M.set_status("error")
+      end,
+    })
+    return
   end
 
-  local role = opts.role or (state.mode == "agent" and "agent" or "chat")
-  state.active_stream = providers.chat_stream(role, { messages = api_messages }, {
-    on_chunk = function(c)
-      if c and c.content and c.content ~= "" then
-        M.append_stream_chunk(c.content)
+  local context = require("chatollama.context")
+  local budget = require("chatollama.context.budget")
+  local system_msg = nil
+  local history_msgs = {}
+  for _, msg in ipairs(state.messages) do
+    if msg.role == "system" and not system_msg then
+      system_msg = msg.content
+    else
+      table.insert(history_msgs, { role = msg.role, content = msg.content })
+    end
+  end
+
+  local chat_cancelled = false
+  local inner_chat_handle = nil
+  state.active_stream = {
+    cancel = function()
+      chat_cancelled = true
+      if inner_chat_handle and inner_chat_handle.cancel then
+        inner_chat_handle.cancel()
       end
     end,
-    on_done = function(res)
-      state.active_stream = nil
-      state.streaming_header_written = false
-      table.insert(state.messages, { role = "assistant", content = res.content or "" })
-      state.last_metrics = res.metrics
-      state.status = nil
-      M.update_winbar({
-        tokens_per_second = res.metrics and res.metrics.tokens_per_second,
-        status = "",
-      })
+    is_active = function()
+      if chat_cancelled then
+        return false
+      end
+      if inner_chat_handle and inner_chat_handle.is_active then
+        return inner_chat_handle.is_active()
+      end
+      return true
     end,
-    on_error = function(err)
-      state.active_stream = nil
-      state.streaming_header_written = false
-      M.append_message("system", "Error: " .. tostring(err))
-      M.set_status("error")
+  }
+
+  inner_chat_handle = context.build_context_blocks_async(text, {
+    bufnr = opts.bufnr or state.source_buf,
+    on_transition = function(msg)
+      M.set_status(msg)
     end,
-  })
+  }, function(ctx_blocks)
+    if chat_cancelled then
+      return
+    end
+    local packed = budget.pack({
+      num_ctx = inf.num_ctx or 4096,
+      max_output_tokens = opts.max_output_tokens or inf.max_output_tokens or 768,
+      system = system_msg,
+      context_blocks = ctx_blocks,
+      history = history_msgs,
+    })
+    state.last_ctx_used = packed.stats.total_tokens
+    M.update_winbar()
+
+    inner_chat_handle = providers.chat_stream(role, {
+      messages = packed.messages,
+      temperature = opts.temperature,
+      max_output_tokens = opts.max_output_tokens,
+    }, {
+      on_transition = function(msg)
+        M.set_status(msg)
+      end,
+      on_chunk = function(c)
+        if c and c.content and c.content ~= "" then
+          if state.status ~= "streaming" then
+            M.set_status("streaming")
+          end
+          M.append_stream_chunk(c.content)
+        end
+      end,
+      on_done = function(res)
+        state.active_stream = nil
+        state.streaming_header_written = false
+        table.insert(state.messages, { role = "assistant", content = res.content or "" })
+        if res.metrics and (res.metrics.prompt_eval_count or 0) > 0 then
+          state.last_ctx_used = (res.metrics.prompt_eval_count or 0) + (res.metrics.eval_count or 0)
+        end
+        state.last_metrics = res.metrics
+        state.status = nil
+        M.update_winbar({
+          ctx_used = state.last_ctx_used,
+          tokens_per_second = res.metrics and res.metrics.tokens_per_second,
+          status = "",
+        })
+      end,
+      on_error = function(err)
+        state.active_stream = nil
+        state.streaming_header_written = false
+        M.append_message("system", "Error: " .. tostring(err))
+        M.set_status("error")
+      end,
+    })
+  end)
 end
 
 return M

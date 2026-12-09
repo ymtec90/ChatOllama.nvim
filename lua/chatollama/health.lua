@@ -1,6 +1,7 @@
 local Config = require("chatollama.config")
 local presets = require("chatollama.presets")
 local providers = require("chatollama.providers")
+local decision = require("chatollama.providers.decision")
 local ollama = require("chatollama.providers.ollama")
 
 local M = {}
@@ -234,26 +235,58 @@ function M.check()
   local installed = tags_res.models or {}
   vim.health.ok(string.format("Ollama reachable at %s (%d model(s) installed)", base_url, #installed))
 
-  local fallback_level = providers.detect_fallback_level(cfg, installed)
+  local dec_cfg = (cfg.providers and cfg.providers.decision) or {}
+  local decision_healthy = false
+  if dec_cfg.enabled == true then
+    local dec_res = decision.health_sync({ base_url = dec_cfg.base_url })
+    if dec_res.ok then
+      decision_healthy = true
+      vim.health.ok(
+        string.format(
+          "Decision provider (d1/encoder) reachable at %s",
+          tostring(dec_cfg.base_url or "http://127.0.0.1:11435")
+        )
+      )
+    else
+      vim.health.warn(
+        string.format("Decision provider enabled but unreachable: %s", tostring(dec_res.error)),
+        { "Falling back to Level B/C deterministic Lua router" }
+      )
+    end
+  else
+    vim.health.info("Decision provider disabled (using deterministic Lua heuristic for Levels B/C)")
+  end
+
+  local fallback_level = providers.detect_fallback_level(cfg, installed, { decision_healthy = decision_healthy })
   vim.health.info("Liquid AI Fallback Level: " .. fallback_level)
 
   local roles = { "chat", "edit", "agent", "embed", "router" }
   for _, role in ipairs(roles) do
     local model_cfg = cfg.models and cfg.models[role]
     if model_cfg and model_cfg.model then
-      local enabled = model_cfg.enabled ~= false
-      local found = find_installed_model(installed, model_cfg.model)
-      if found then
-        local budget = providers.check_ram_budget(found.size_mb, cfg)
-        if budget.ok then
-          vim.health.ok(string.format("Role '%s': %s (%.1f MB)", role, found.name, found.size_mb or 0))
+      if role == "router" and dec_cfg.enabled == true then
+        if model_cfg.enabled ~= true then
+          vim.health.info(string.format("Role 'router' disabled (%s)", model_cfg.model))
+        elseif decision_healthy then
+          vim.health.ok(string.format("Role 'router': %s via decision provider", model_cfg.model))
         else
-          vim.health.warn(string.format("Role '%s' (%s): %s", role, found.name, budget.warning))
+          vim.health.info(string.format("Role 'router': %s (decision unreachable; fallback active)", model_cfg.model))
         end
-      elseif enabled then
-        vim.health.warn(string.format("Role '%s' model '%s' not found in Ollama /api/tags", role, model_cfg.model))
       else
-        vim.health.info(string.format("Role '%s' disabled (%s not installed)", role, model_cfg.model))
+        local enabled = model_cfg.enabled ~= false
+        local found = find_installed_model(installed, model_cfg.model)
+        if found then
+          local budget = providers.check_ram_budget(found.size_mb, cfg)
+          if budget.ok then
+            vim.health.ok(string.format("Role '%s': %s (%.1f MB)", role, found.name, found.size_mb or 0))
+          else
+            vim.health.warn(string.format("Role '%s' (%s): %s", role, found.name, budget.warning))
+          end
+        elseif enabled then
+          vim.health.warn(string.format("Role '%s' model '%s' not found in Ollama /api/tags", role, model_cfg.model))
+        else
+          vim.health.info(string.format("Role '%s' disabled (%s not installed)", role, model_cfg.model))
+        end
       end
     end
   end

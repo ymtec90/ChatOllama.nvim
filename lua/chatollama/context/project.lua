@@ -1,6 +1,6 @@
-local M = {}
-
 local Config = require("chatollama.config")
+
+local M = {}
 
 -- Manifest files to detect project type
 local MANIFEST_FILES = {
@@ -21,11 +21,13 @@ local MANIFEST_FILES = {
 -- Default context files to search for
 local DEFAULT_CONTEXT_FILES = {
   ".ChatOllama.md",
+  "AGENTS.md",
   ".cursorrules",
   ".github/copilot-instructions.md",
 }
 
--- Read file contents
+---@param path string
+---@return string?
 local function read_file(path)
   local f = io.open(path, "r")
   if not f then
@@ -36,7 +38,8 @@ local function read_file(path)
   return content
 end
 
--- Check if file exists
+---@param path string
+---@return boolean
 local function file_exists(path)
   local f = io.open(path, "r")
   if f then
@@ -46,21 +49,17 @@ local function file_exists(path)
   return false
 end
 
--- Find project root (look for .git or manifest files)
+---@return string
 local function find_project_root()
   local cwd = vim.fn.getcwd()
-
-  -- Check for .git directory
   local git_dir = vim.fn.finddir(".git", cwd .. ";")
   if git_dir ~= "" then
     return vim.fn.fnamemodify(git_dir, ":h")
   end
-
-  -- Fall back to cwd
   return cwd
 end
 
--- Detect project type from manifest files
+---@return { file: string, language: string }[], string
 function M.detect_project_type()
   local root = find_project_root()
   local detected = {}
@@ -75,10 +74,9 @@ function M.detect_project_type()
   return detected, root
 end
 
--- Generate project summary from detected manifests
+---@return string?
 function M.generate_summary()
   local detected, root = M.detect_project_type()
-
   if #detected == 0 then
     return nil
   end
@@ -91,14 +89,12 @@ function M.generate_summary()
       table.insert(languages, d.language)
     end
 
-    -- Try to extract more details from package.json
     if d.file == "package.json" then
       local content = read_file(root .. "/package.json")
       if content then
         local ok, json = pcall(vim.json.decode, content)
-        if ok and json then
-          if json.dependencies then
-            -- Detect common frameworks
+        if ok and type(json) == "table" then
+          if type(json.dependencies) == "table" then
             if json.dependencies.react then
               table.insert(details, "React")
             end
@@ -115,9 +111,8 @@ function M.generate_summary()
               table.insert(details, "Next.js")
             end
           end
-          if json.devDependencies then
+          if type(json.devDependencies) == "table" then
             if json.devDependencies.typescript then
-              -- Replace javascript with typescript
               for i, l in ipairs(languages) do
                 if l == "javascript" then
                   languages[i] = "typescript"
@@ -135,11 +130,9 @@ function M.generate_summary()
       end
     end
 
-    -- Extract from Cargo.toml
     if d.file == "Cargo.toml" then
       local content = read_file(root .. "/Cargo.toml")
       if content then
-        -- Simple pattern matching for common crates
         if content:match("%[dependencies%][^%[]*tokio") then
           table.insert(details, "Tokio")
         end
@@ -150,7 +143,6 @@ function M.generate_summary()
     end
   end
 
-  -- Build summary string
   local lang_str = table.concat(languages, "/")
   local summary = lang_str:sub(1, 1):upper() .. lang_str:sub(2) .. " project"
 
@@ -161,10 +153,11 @@ function M.generate_summary()
   return summary
 end
 
--- Find and read context file
+---@return { name: string, content: string }?
 function M.find_context_file()
   local root = find_project_root()
-  local context_files = Config.options.context
+  local context_files = Config.options
+      and Config.options.context
       and Config.options.context.project
       and Config.options.context.project.context_files
     or DEFAULT_CONTEXT_FILES
@@ -185,7 +178,7 @@ function M.find_context_file()
   return nil
 end
 
--- Get project context item
+---@return { type: "project", name: string, content: string }?
 function M.get_context()
   local context_file = M.find_context_file()
 

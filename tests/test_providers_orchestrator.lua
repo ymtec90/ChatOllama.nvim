@@ -229,4 +229,67 @@ T["ensure_model_policy surfaces unload error and warns when unload fails"] = fun
   expect.equality(warnings[1].msg:match("old%-model:1b") ~= nil, true)
 end
 
+T["embed clears active_model state on failure and unload_all unloads multi-provider models"] = function()
+  Config.setup({
+    preset = "balanced_16gb",
+    providers = { decision = { enabled = true } },
+    models = {
+      embed = { enabled = true, model = "lfm2.5-embedding:350m" },
+      router = { enabled = true, model = "d1-omni:600m" },
+    },
+  })
+
+  local unloaded = {}
+  system_mock.install(function(cmd, opts)
+    local url = cmd[#cmd]
+    if url:match("/api/embed$") then
+      return { code = 7, stderr = "connection refused" }
+    elseif url:match("/unload$") or url:match("/api/chat$") then
+      local body = opts.stdin and vim.json.decode(opts.stdin) or {}
+      table.insert(unloaded, { url = url, model = body.model })
+      return { code = 0, stdout = '{"done":true}' }
+    end
+    return { code = 0, stdout = '{"models":[]}' }
+  end)
+
+  local emb_res = nil
+  providers.embed({ input = "hello" }, function(res)
+    emb_res = res
+  end)
+
+  vim.wait(500, function()
+    return emb_res ~= nil
+  end, 10)
+
+  assert(emb_res, "expected embed result")
+  expect.equality(emb_res.ok, false)
+  expect.equality(providers.state.active_model, nil)
+  expect.equality(providers.state.resident_by_group.embed, nil)
+
+  providers.state.active_model = "lfm3:1.7b-q4_K_M"
+  providers.state.active_provider = "ollama"
+  providers.state.resident_by_group = {
+    gen = "lfm3:1.7b-q4_K_M",
+    router = "d1-omni:600m",
+  }
+  providers.state.resident_provider_by_group = {
+    gen = "ollama",
+    router = "decision",
+  }
+
+  local done = false
+  providers.unload_all(function()
+    done = true
+  end)
+
+  vim.wait(500, function()
+    return done
+  end, 10)
+
+  expect.equality(done, true)
+  expect.equality(providers.state.active_model, nil)
+  expect.equality(providers.state.resident_by_group, {})
+  expect.equality(#unloaded, 2)
+end
+
 return T

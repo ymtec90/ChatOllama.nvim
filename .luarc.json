@@ -15,8 +15,7 @@
     ],
     "ignoreDir": [
       ".tests",
-      ".git",
-      "lua/chatollama/context"
+      ".git"
     ]
   }
 }

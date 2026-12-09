@@ -119,8 +119,18 @@ local function execute_template(template_id, args, opts)
   end
   local input_text = table.concat(input_lines, "\n")
 
+  local user_input_override = nil
+  if #args > 0 and tpl_pre and tpl_pre.meta and type(tpl_pre.meta.variables) == "table" then
+    for _, v in ipairs(tpl_pre.meta.variables) do
+      if type(v) == "table" and v.name == "input" and v.source == "user_input" then
+        user_input_override = table.concat(args, " ")
+        break
+      end
+    end
+  end
+
   local vars = {
-    input = input_text,
+    input = user_input_override or input_text,
     selection = input_text,
     filetype = filetype,
     file = vim.api.nvim_buf_get_name(bufnr),
@@ -213,7 +223,12 @@ local function execute_template(template_id, args, opts)
   end
 
   sidebar.open({ mode = tpl.meta.mode == "agent" and "agent" or "chat" })
-  sidebar.send(rendered, { role = role })
+  sidebar.send(rendered, {
+    role = role,
+    tools = tpl.meta.tools,
+    temperature = tpl.meta.params and tpl.meta.params.temperature,
+    max_output_tokens = tpl.meta.params and tpl.meta.params.max_output_tokens,
+  })
 end
 
 ---@param opts? table
@@ -315,13 +330,38 @@ function M.dispatch(opts)
         prompt = "Select active chat model:",
         format_item = function(m)
           local tag = resident_map[m.name] and " [resident]" or ""
-          return string.format("%s (%.1f MB)%s", m.name, m.size_mb or 0, tag)
+          local b = providers.check_ram_budget(m.size_mb, Config.options)
+          local budget_tag = not b.ok and " [>RAM budget]" or ""
+          return string.format("%s (%.1f MB)%s%s", m.name, m.size_mb or 0, tag, budget_tag)
         end,
       }, function(choice)
         if choice and Config.options.models and Config.options.models.chat then
           Config.options.models.chat.model = choice.name
-          sidebar.update_winbar({ model = choice.name })
+          local b = providers.check_ram_budget(choice.size_mb, Config.options)
+          if not b.ok and b.warning then
+            vim.notify("ChatOllama: " .. b.warning, vim.log.levels.WARN)
+          end
+          sidebar.update_winbar({ model = choice.name, ram_mb = choice.size_mb })
           vim.notify("Active chat model: " .. choice.name, vim.log.levels.INFO)
+          ollama.show_model(choice.name, function(show_res)
+            local inf = Config.options and Config.options.inference
+            if
+              show_res.ok
+              and show_res.info
+              and type(show_res.info.context_length) == "number"
+              and show_res.info.context_length > 0
+              and inf
+              and type(inf.num_ctx) == "number"
+              and show_res.info.context_length < inf.num_ctx
+            then
+              inf.num_ctx = show_res.info.context_length
+              sidebar.update_winbar({ model = choice.name })
+              vim.notify(
+                string.format("ChatOllama: capped num_ctx to %d (model context_length)", inf.num_ctx),
+                vim.log.levels.INFO
+              )
+            end
+          end)
         end
       end)
     end)
@@ -343,17 +383,7 @@ function M.dispatch(opts)
     vim.notify(msg, vim.log.levels.INFO)
   elseif subcmd == "stop" then
     sidebar.stop()
-    local active = providers.state.active_model
-    if active then
-      local prov = providers.get()
-      if prov and prov.unload then
-        prov.unload(active, function()
-          providers.reset_state()
-        end)
-      else
-        providers.reset_state()
-      end
-    end
+    providers.unload_all()
     vim.notify("ChatOllama stopped", vim.log.levels.INFO)
   else
     local valid = table.concat(SUBCOMMANDS, ", ")

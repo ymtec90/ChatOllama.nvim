@@ -24,23 +24,20 @@ jobs:
           manifest-file: .release-please-manifest.json
 
   vimdoc:
-    name: Generate Vimdoc
+    name: Validate Vimdoc (doc/chatollama.txt)
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Generate doc/chatollama.txt via panvimdoc
-        uses: kdheepak/panvimdoc@v4.0.1
+      - name: Setup Neovim
+        uses: rhysd/action-setup-vim@v1
         with:
-          vimdoc: chatollama
-          pandoc: README.md
+          neovim: true
+          version: stable
 
-      - name: Commit generated vimdoc
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "docs(vimdoc): update doc/chatollama.txt [skip ci]"
-          file_pattern: doc/chatollama.txt
+      - name: Validate Vimdoc helptags
+        run: |
+          nvim --headless -u NONE -c "helptags doc" -c "qa!"
+          rm -f doc/tags
