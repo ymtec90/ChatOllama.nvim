@@ -68,13 +68,12 @@ jobs:
       - name: Validate builtin prompt templates
         run: nvim --headless -u NONE -l tests/validate_prompts.lua
 
-  test:
-    name: Test (${{ matrix.os }}, nvim ${{ matrix.neovim }})
-    runs-on: ${{ matrix.os }}
+  test-ubuntu:
+    name: Test (ubuntu-latest, nvim ${{ matrix.neovim }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         neovim: [stable, nightly]
     steps:
       - uses: actions/checkout@v4
@@ -89,7 +88,35 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .tests/mini.nvim
-          key: ${{ runner.os }}-mini-nvim
+          key: ubuntu-latest-mini-nvim
+
+      - name: Run mini.test suite
+        run: >
+          nvim --headless --noplugin -u tests/minimal_init.lua
+          -c "lua local ok, err = pcall(MiniTest.run); if not ok then io.stderr:write(tostring(err) .. '\n'); vim.cmd('cquit 1') end"
+
+  test-macos:
+    name: Test (macos-latest, nvim ${{ matrix.neovim }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        neovim: [stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Neovim (${{ matrix.neovim }})
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.neovim }}
+
+      - name: Cache mini.nvim
+        uses: actions/cache@v4
+        with:
+          path: .tests/mini.nvim
+          key: macos-latest-mini-nvim
 
       - name: Run mini.test suite
         run: >
