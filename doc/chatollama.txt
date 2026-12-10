@@ -11,12 +11,11 @@ CONTENTS                                                 *chatollama-contents*
   6. Embedded Prompt Templates ............................ |chatollama-prompts|
   7. Code Agent & Security Policy ......................... |chatollama-agent|
   8. Healthcheck .......................................... |chatollama-health|
-  9. Migration From v1 .................................... |chatollama-migration|
 
 ==============================================================================
 1. INTRODUCTION                                                   *chatollama*
 
-`ChatOllama.nvim` v2.0 is a 100% offline-first, zero-dependency Neovim (`>= 0.10`)
+`ChatOllama.nvim` v2.1 is a 100% offline-first, zero-dependency Neovim (`>= 0.10`)
 harness and Code Agent built for local Ollama APIs and Liquid AI edge models
 (`LFM3`, `LFM2.5-embedding`, `d1`, `LFM2.5-encoder`).
 
@@ -171,17 +170,5 @@ Run `:checkhealth chatollama` to verify:
   `OLLAMA_NUM_PARALLEL=1`)
 - Ollama `/api/tags`, `/api/ps`, `ram_budget_mb`, `providers.decision` and
   active Liquid AI Fallback Level (`A`/`B`/`C`).
-
-==============================================================================
-9. MIGRATION FROM V1                                    *chatollama-migration*
-
-Temporary `vim.deprecate()` shims remain active during v2.0 (planned removal in
-v2.1):
-- `openai_params` -> `models.chat`
-- `openai_edit_params` -> `models.edit`
-- `:ChatOllamaActAs` -> `:ChatOllama prompt list`
-- `:ChatOllamaRun` -> `:ChatOllama run`
-- `:ChatOllamaEditWithInstructions` -> `:ChatOllama edit`
-- `:ChatOllamaCompleteCode` -> `:ChatOllama run complete_code`
 
 vim:tw=78:ts=8:ft=help:norl:

@@ -37,21 +37,6 @@ T["table_shallow_copy"]["handles mixed key types"] = function()
   expect.equality(rawequal(tbl, result), false)
 end
 
-T["collapsed_openai_params"] = new_set()
-
-T["collapsed_openai_params"]["collapses function parameters into constants"] = function()
-  local params = {
-    model = function()
-      return "lfm3:1.7b"
-    end,
-    temperature = 0.5,
-  }
-  local result = utils.collapsed_openai_params(params)
-  expect.equality(result.model, "lfm3:1.7b")
-  expect.equality(result.temperature, 0.5)
-  expect.equality(type(params.model), "function")
-end
-
 T["split"] = new_set()
 
 T["split"]["splits string by whitespace"] = function()

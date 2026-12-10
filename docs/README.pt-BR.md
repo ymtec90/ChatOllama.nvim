@@ -5,7 +5,7 @@
 
 > 🌐 **Idioma:** [Read in English](../README.md) | **Português (PT-BR)**
 
-O `ChatOllama.nvim` v2.0 é um **harness modular e Code Agent de baixo footprint para Neovim (`>= 0.10.0`), 100% offline-first e com zero dependências obrigatórias**, integrado nativamente à API HTTP local do [Ollama](https://ollama.com/) e calibrado para os modelos edge da **Liquid AI** (`LFM3`, `LFM2.5-embedding`, `d1` / `LFM2.5-encoder`).
+O `ChatOllama.nvim` v2.1 é um **harness modular e Code Agent de baixo footprint para Neovim (`>= 0.10.0`), 100% offline-first e com zero dependências obrigatórias**, integrado nativamente à API HTTP local do [Ollama](https://ollama.com/) e calibrado para os modelos edge da **Liquid AI** (`LFM3`, `LFM2.5-embedding`, `d1` / `LFM2.5-encoder`).
 
 - **Zero Dependências Obrigatórias:** `nui.nvim`, `plenary.nvim` e `telescope.nvim` foram removidos do núcleo (`snacks.picker`, `fzf-lua` e `telescope.nvim` seguem apenas como adaptadores opcionais do `vim.ui.select`).
 - **100% Offline-First:** zero requisições de rede externas em runtime (o fetch remoto de prompts foi aposentado); todos os templates residem dentro do repositório.
@@ -21,7 +21,7 @@ O `ChatOllama.nvim` v2.0 é um **harness modular e Code Agent de baixo footprint
 - [Instalação & Configuração](#instalação--configuração)
   - [`lazy.nvim`](#lazynvim)
   - [Forma Built-in do Neovim (Sem Gerenciador de Plugins)](#forma-built-in-do-neovim-sem-gerenciador-de-plugins)
-  - [Referência Completa do `setup()` & Shims v1](#referência-completa-do-setup--shims-v1)
+  - [Referência Completa do `setup()`](#referência-completa-do-setup)
 - [Uso, Comandos & Atalhos](#uso-comandos--atalhos)
 - [Orquestração Liquid AI, Prompts & Code Agent](#orquestração-liquid-ai-prompts--code-agent)
 - [Estrutura e Funcionamento do Plugin](#estrutura-e-funcionamento-do-plugin)
@@ -104,7 +104,7 @@ Setup mínimo (adota o preset `edge_8gb` por padrão):
 
 ### Forma Built-in do Neovim (Sem Gerenciador de Plugins)
 
-Como o `ChatOllama.nvim` v2.0 possui **zero dependências de plugins**, você pode instalá-lo diretamente com os recursos nativos do Neovim:
+Como o `ChatOllama.nvim` possui **zero dependências de plugins**, você pode instalá-lo diretamente com os recursos nativos do Neovim:
 
 #### Opção A: Neovim `0.12+` (`vim.pack`)
 
@@ -147,7 +147,7 @@ require("chatollama").setup({
 })
 ```
 
-### Referência Completa do `setup()` & Shims v1
+### Referência Completa do `setup()`
 
 ```lua
 require("chatollama").setup({
@@ -205,9 +205,6 @@ require("chatollama").setup({
 })
 ```
 
-> [!NOTE]
-> Configurações e comandos v1 (`openai_params`, `openai_edit_params`, `:ChatOllamaActAs`, `:ChatOllamaRun`, `:ChatOllamaEditWithInstructions`, `:ChatOllamaCompleteCode` e métodos Lua legados) continuam ativos com `vim.deprecate()` durante o ciclo `v2.0` (remoção planejada na `v2.1.0`).
-
 ---
 
 ## Uso, Comandos & Atalhos
@@ -254,7 +251,7 @@ Todos os fluxos convergem no comando unificado `:ChatOllama` com autocompletar c
 ├── .github/workflows/{ci,release}.yml  # CI (StyLua, Selene, LuaLS, mini.test) & Release Please + helptags
 ├── doc/chatollama.txt                  # Vimdoc nativo (:help chatollama)
 ├── docs/                               # PRD.md + README.pt-BR.md
-├── plugin/chatollama.lua               # Registro mínimo lazy (:ChatOllama + shims v1)
+├── plugin/chatollama.lua               # Registro mínimo lazy (:ChatOllama)
 ├── prompts/{agent,coding,diagnostics,writing}/*.md  # 21 templates offline Markdown + YAML
 ├── lua/chatollama/
 │   ├── init.lua, config.lua, commands.lua, health.lua
@@ -264,7 +261,7 @@ Todos os fluxos convergem no comando unificado `:ChatOllama` com autocompletar c
 │   ├── context/{init,budget,lsp,project,rag}.lua
 │   ├── agent/{init,loop,policy,tools/*.lua}
 │   └── ui/{sidebar,diff,winbar,picker}.lua
-└── tests/                              # 140 casos headless mini.test + mocks de vim.system()
+└── tests/                              # 139 casos headless mini.test + mocks de vim.system()
 ```
 
 ### Fluxo de Execução

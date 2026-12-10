@@ -1,7 +1,6 @@
 local new_set = MiniTest.new_set
 local expect = MiniTest.expect
 
-local orig_deprecate
 local orig_notify
 local orig_select
 local orig_input
@@ -10,7 +9,6 @@ local created_bufs = {}
 local T = new_set({
   hooks = {
     pre_case = function()
-      orig_deprecate = vim.deprecate
       orig_notify = vim.notify
       orig_select = vim.ui.select
       orig_input = vim.ui.input
@@ -18,7 +16,6 @@ local T = new_set({
       vim.notify = function() end
     end,
     post_case = function()
-      vim.deprecate = orig_deprecate
       vim.notify = orig_notify
       vim.ui.select = orig_select
       vim.ui.input = orig_input
@@ -57,10 +54,10 @@ T["plugin registration and setup stay lazy and fast"] = function()
 
   local cmds = vim.api.nvim_get_commands({})
   expect.no_equality(cmds.ChatOllama, nil)
-  expect.no_equality(cmds.ChatOllamaActAs, nil)
-  expect.no_equality(cmds.ChatOllamaRun, nil)
-  expect.no_equality(cmds.ChatOllamaEditWithInstructions, nil)
-  expect.no_equality(cmds.ChatOllamaCompleteCode, nil)
+  expect.equality(cmds.ChatOllamaActAs, nil)
+  expect.equality(cmds.ChatOllamaRun, nil)
+  expect.equality(cmds.ChatOllamaEditWithInstructions, nil)
+  expect.equality(cmds.ChatOllamaCompleteCode, nil)
 end
 
 T["commands.complete provides contextual completions"] = function()
@@ -172,48 +169,22 @@ T["commands.dispatch edit opens native diff preview with fence stripping"] = fun
   expect.equality(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { "local x = 42" })
 end
 
-T["legacy v1 commands and methods emit vim.deprecate shims"] = function()
+T["removed v1 commands and Lua methods are not exposed"] = function()
   local chatollama = require("chatollama")
   chatollama.setup({ preset = "edge_8gb" })
   dofile("plugin/chatollama.lua")
-  require("tests.helpers.system_mock").install(function()
-    return { code = 0, stdout = '{"models":[]}', chunks = { '{"done":true}\n' } }
-  end)
 
-  local deprecated = {}
-  ---@diagnostic disable-next-line: duplicate-set-field
-  vim.deprecate = function(name, alt)
-    table.insert(deprecated, { name = name, alt = alt })
-  end
-  ---@diagnostic disable-next-line: duplicate-set-field
-  vim.ui.select = function(_items, _opts, cb)
-    cb(nil)
-  end
-  ---@diagnostic disable-next-line: duplicate-set-field
-  vim.ui.input = function(_opts, cb)
-    cb(nil)
-  end
+  local cmds = vim.api.nvim_get_commands({})
+  expect.equality(cmds.ChatOllamaActAs, nil)
+  expect.equality(cmds.ChatOllamaEditWithInstructions, nil)
+  expect.equality(cmds.ChatOllamaRun, nil)
+  expect.equality(cmds.ChatOllamaCompleteCode, nil)
 
-  vim.cmd("ChatOllamaActAs")
-  vim.cmd("ChatOllamaEditWithInstructions")
-  vim.cmd("ChatOllamaRun")
-  vim.cmd("ChatOllamaCompleteCode")
-  chatollama.openChat()
-  chatollama.selectAwesomePrompt()
-  chatollama.edit_with_instructions()
-  chatollama.run_action()
-  chatollama.complete_code()
-
-  expect.equality(#deprecated, 9)
-  expect.equality(deprecated[1].name, ":ChatOllamaActAs")
-  expect.equality(deprecated[2].name, ":ChatOllamaEditWithInstructions")
-  expect.equality(deprecated[3].name, ":ChatOllamaRun")
-  expect.equality(deprecated[4].name, ":ChatOllamaCompleteCode")
-  expect.equality(deprecated[5].name, "require('chatollama').openChat()")
-  expect.equality(deprecated[6].name, "require('chatollama').selectAwesomePrompt()")
-  expect.equality(deprecated[7].name, "require('chatollama').edit_with_instructions()")
-  expect.equality(deprecated[8].name, "require('chatollama').run_action()")
-  expect.equality(deprecated[9].name, "require('chatollama').complete_code()")
+  expect.equality(chatollama.openChat, nil)
+  expect.equality(chatollama.selectAwesomePrompt, nil)
+  expect.equality(chatollama.edit_with_instructions, nil)
+  expect.equality(chatollama.run_action, nil)
+  expect.equality(chatollama.complete_code, nil)
 end
 
 T["commands.dispatch run supports quick_fix strategy for code_readability_analysis"] = function()

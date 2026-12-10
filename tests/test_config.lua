@@ -81,7 +81,7 @@ T["get_model_config merges inference and role overrides"] = function()
   expect.equality(edit_cfg.keep_alive, "45s")
 end
 
-T["migrates legacy openai_params and openai_edit_params with vim.deprecate"] = function()
+T["does not migrate removed legacy openai_params or openai_edit_params"] = function()
   local deprecations = {}
   ---@diagnostic disable-next-line: duplicate-set-field
   vim.deprecate = function(name, alternative)
@@ -90,9 +90,7 @@ T["migrates legacy openai_params and openai_edit_params with vim.deprecate"] = f
 
   local opts = Config.setup({
     openai_params = {
-      model = function()
-        return "qwen2.5-coder:3b"
-      end,
+      model = "qwen2.5-coder:3b",
       temperature = 0.3,
       max_tokens = 512,
     },
@@ -102,16 +100,11 @@ T["migrates legacy openai_params and openai_edit_params with vim.deprecate"] = f
     },
   })
 
-  expect.equality(#deprecations, 2)
-  expect.equality(deprecations[1].name, "openai_params")
-  expect.equality(deprecations[1].alternative, "models.chat")
-  expect.equality(deprecations[2].name, "openai_edit_params")
-  expect.equality(deprecations[2].alternative, "models.edit")
-  expect.equality(opts.models.chat.model, "qwen2.5-coder:3b")
-  expect.equality(opts.models.chat.max_output_tokens, 512)
-  expect.equality(opts.models.edit.model, "lfm3:1.7b")
-  expect.equality(opts.openai_params, nil)
-  expect.equality(opts.openai_edit_params, nil)
+  expect.equality(#deprecations, 0)
+  expect.equality(opts.models.chat.model, "lfm3:1.7b-q4_K_M")
+  expect.equality(opts.models.chat.temperature, 0.2)
+  expect.equality(opts.models.chat.max_output_tokens, nil)
+  expect.equality(opts.models.edit.model, "lfm3:1.7b-q4_K_M")
 end
 
 return T

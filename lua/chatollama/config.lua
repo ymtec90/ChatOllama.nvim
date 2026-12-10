@@ -14,45 +14,6 @@ M.active_preset = "edge_8gb"
 ---@type table
 local user_non_preset_overrides = {}
 
----@param legacy table
----@param target table
-local function apply_legacy_model_fields(legacy, target)
-  if type(legacy) ~= "table" then
-    return
-  end
-  if target.model == nil and legacy.model ~= nil then
-    target.model = type(legacy.model) == "function" and legacy.model() or legacy.model
-  end
-  if target.temperature == nil and legacy.temperature ~= nil then
-    target.temperature = legacy.temperature
-  end
-  if target.top_p == nil and legacy.top_p ~= nil then
-    target.top_p = legacy.top_p
-  end
-  if target.max_output_tokens == nil and legacy.max_tokens ~= nil then
-    target.max_output_tokens = legacy.max_tokens
-  end
-end
-
----@param options table
-local function migrate_legacy_options(options)
-  if type(options.openai_params) == "table" then
-    vim.deprecate("openai_params", "models.chat", "2.1.0", "ChatOllama.nvim", false)
-    options.models = options.models or {}
-    options.models.chat = options.models.chat or {}
-    apply_legacy_model_fields(options.openai_params, options.models.chat)
-    options.openai_params = nil
-  end
-
-  if type(options.openai_edit_params) == "table" then
-    vim.deprecate("openai_edit_params", "models.edit", "2.1.0", "ChatOllama.nvim", false)
-    options.models = options.models or {}
-    options.models.edit = options.models.edit or {}
-    apply_legacy_model_fields(options.openai_edit_params, options.models.edit)
-    options.openai_edit_params = nil
-  end
-end
-
 ---@param preset_name? string
 ---@param preset_opts? ChatOllamaPresetOpts
 ---@return table
@@ -147,7 +108,6 @@ end
 ---@return table
 function M.setup(options)
   local user_opts = vim.deepcopy(options or {})
-  migrate_legacy_options(user_opts)
 
   local canonical, err = presets.resolve_name(user_opts.preset)
   if not canonical then

@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/) and this project adheres to [Semantic Versioning](http://semver.org).
 
+## [2.1.0](https://github.com/ymtec90/ChatOllama.nvim/compare/v2.0.0...v2.1.0) (2026-12-10)
+
+### Removed
+
+* Removed deprecated v1 user commands (`:ChatOllamaActAs`, `:ChatOllamaEditWithInstructions`, `:ChatOllamaRun`, `:ChatOllamaCompleteCode`) in favor of `:ChatOllama <subcommand>`.
+* Removed deprecated v1 Lua methods (`openChat`, `selectAwesomePrompt`, `edit_with_instructions`, `run_action`, `complete_code`).
+* Removed deprecated v1 configuration migration shims (`openai_params`, `openai_edit_params`) and unused `utils.collapsed_openai_params`.
+
+### Documentation & Tests
+
+* Updated `README.md`, `docs/README.pt-BR.md`, and `doc/chatollama.txt` to remove v1 deprecation/migration notices.
+* Updated headless `mini.test` specs to verify deprecated v1 commands, Lua methods, and legacy config keys are no longer exposed or migrated.
+
 ## [2.0.0](https://github.com/ymtec90/ChatOllama.nvim/compare/v0.1.0...v2.0.0) (2026-12-09)
 
 

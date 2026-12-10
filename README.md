@@ -5,7 +5,7 @@
 
 > 🌐 **Language:** **English** | [Português (PT-BR)](docs/README.pt-BR.md)
 
-`ChatOllama.nvim` v2.0 is a **zero-dependency, 100% offline-first modular harness and low-footprint Code Agent for Neovim (`>= 0.10.0`)**, built natively around the local [Ollama](https://ollama.com/) HTTP API and calibrated for **Liquid AI** edge models (`LFM3`, `LFM2.5-embedding`, `d1` / `LFM2.5-encoder`).
+`ChatOllama.nvim` v2.1 is a **zero-dependency, 100% offline-first modular harness and low-footprint Code Agent for Neovim (`>= 0.10.0`)**, built natively around the local [Ollama](https://ollama.com/) HTTP API and calibrated for **Liquid AI** edge models (`LFM3`, `LFM2.5-embedding`, `d1` / `LFM2.5-encoder`).
 
 - **Zero Mandatory Dependencies:** `nui.nvim`, `plenary.nvim`, and `telescope.nvim` have been completely removed from the core (`snacks.picker`, `fzf-lua`, and `telescope.nvim` remain optional `vim.ui.select` adapters).
 - **100% Offline-First:** zero external runtime network requests (remote prompt fetching has been retired); every prompt template ships inside the repository.
@@ -21,7 +21,7 @@
 - [Installation & Configuration](#installation--configuration)
   - [`lazy.nvim`](#lazynvim)
   - [Built-in Neovim (No Plugin Manager)](#built-in-neovim-no-plugin-manager)
-  - [Full `setup()` Reference & v1 Migration Shims](#full-setup-reference--v1-migration-shims)
+  - [Full `setup()` Reference](#full-setup-reference)
 - [Usage, Commands & Keymaps](#usage-commands--keymaps)
 - [Liquid AI Orchestration, Prompts & Code Agent](#liquid-ai-orchestration-prompts--code-agent)
 - [Plugin Structure & Architecture](#plugin-structure--architecture)
@@ -104,7 +104,7 @@ Minimal setup (defaults automatically to the `edge_8gb` preset):
 
 ### Built-in Neovim (No Plugin Manager)
 
-Because `ChatOllama.nvim` v2.0 has **zero plugin dependencies**, you can install it directly with Neovim's built-in tooling:
+Because `ChatOllama.nvim` has **zero plugin dependencies**, you can install it directly with Neovim's built-in tooling:
 
 #### Option A: Neovim `0.12+` (`vim.pack`)
 
@@ -147,7 +147,7 @@ require("chatollama").setup({
 })
 ```
 
-### Full `setup()` Reference & v1 Migration Shims
+### Full `setup()` Reference
 
 ```lua
 require("chatollama").setup({
@@ -204,9 +204,6 @@ require("chatollama").setup({
   },
 })
 ```
-
-> [!NOTE]
-> Legacy v1 settings and commands (`openai_params`, `openai_edit_params`, `:ChatOllamaActAs`, `:ChatOllamaRun`, `:ChatOllamaEditWithInstructions`, `:ChatOllamaCompleteCode`, and camelCase/v1 Lua helpers) remain active as temporary `vim.deprecate()` shims throughout the `v2.0` minor cycle (scheduled for removal in `v2.1.0`).
 
 ---
 
@@ -281,15 +278,15 @@ wk.add({
 │   ├── PRD.md                       # Normative v2.0 Product Requirements Document
 │   └── README.pt-BR.md              # Portuguese documentation
 ├── plugin/
-│   └── chatollama.lua               # Lazy command registration (:ChatOllama + temporary v1 shims)
+│   └── chatollama.lua               # Lazy command registration (:ChatOllama)
 ├── prompts/                         # 21 offline Markdown + YAML frontmatter templates
 │   ├── agent/                       # agent_coder, agent_debugger, architecture_reviewer
 │   ├── coding/                      # fix_bugs, add_tests, explain_code, refactor_minimal, pr_reviewer, ...
 │   ├── diagnostics/                 # fix_diagnostic, fix_diagnostics, explain_diagnostic
 │   └── writing/                     # commit_message, summarize, translate, grammar_correction, keywords
 ├── lua/chatollama/
-│   ├── init.lua                     # Public setup(), highlights, hot-reload hook, v1 Lua shims
-│   ├── config.lua                   # Schema v2.0, preset deep-merge, openai_params deprecation shim
+│   ├── init.lua                     # Public setup(), highlights, hot-reload hook, Lua API
+│   ├── config.lua                   # Schema v2, preset deep-merge & runtime preset switching
 │   ├── commands.lua                 # :ChatOllama subcommand router, template runner, tab completion
 │   ├── health.lua                   # :checkhealth chatollama (CPU, RAM/swap, env vars, Ollama/decision)
 │   ├── presets/                     # edge_8gb (alias hackintosh_i5_7300u_8gb), balanced_16gb, custom
@@ -298,7 +295,7 @@ wk.add({
 │   ├── context/                     # @refs resolver, Context Budget packer, LSP, project detection, on-demand RAG
 │   ├── agent/                       # Step loop (max_steps = 5, loop guard), 3-level policy & 6 isolated tools
 │   └── ui/                          # Zero-dep Markdown sidebar, inline extmark diff, winbar telemetry, vim.ui picker
-└── tests/                           # 140 headless mini.test specs, vim.system mocks, prompt & hygiene validators
+└── tests/                           # 139 headless mini.test specs, vim.system mocks, prompt & hygiene validators
 ```
 
 ### Runtime Request Flow
