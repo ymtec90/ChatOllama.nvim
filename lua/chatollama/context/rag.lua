@@ -10,9 +10,46 @@ local DEFAULT_CHUNK_SIZE = 40
 local DEFAULT_OVERLAP = 5
 local MAX_FILES = 25
 local MAX_CHUNKS = 80
+local DEFAULT_BATCH_SIZE = 20
 local MAX_FILE_BYTES = 512 * 1024
 local MAX_FILE_LINES = 2000
 local MAX_WORKSPACE_CHUNKS = 200
+
+local PROJECT_IGNORED_DIRS = {
+  [".git"] = true,
+  node_modules = true,
+  __pycache__ = true,
+  [".venv"] = true,
+  venv = true,
+  build = true,
+  dist = true,
+  target = true,
+  [".tests"] = true,
+  [".DS_Store"] = true,
+  ["Icon\r"] = true,
+  Icon = true,
+}
+
+local DEFAULT_EXTENSIONS = {
+  lua = true,
+  py = true,
+  ts = true,
+  tsx = true,
+  js = true,
+  jsx = true,
+  go = true,
+  rs = true,
+  c = true,
+  h = true,
+  cpp = true,
+  md = true,
+  json = true,
+  toml = true,
+  yaml = true,
+  yml = true,
+  sql = true,
+  sh = true,
+}
 
 ---@type table<string, { files: table<string, { mtime: number, last_used: integer, chunks: table[] }>, seq: integer }>
 local store = {}
@@ -166,15 +203,19 @@ local function read_lines_with_mtime(safe_path)
 end
 
 ---@param paths string[]
----@param opts? { workspace_root?: string, max_files?: integer, max_chunks?: integer, on_transition?: fun(msg: string) }
+---@param opts? { workspace_root?: string, max_files?: integer, max_chunks?: integer, batch_size?: integer, on_progress?: fun(done: integer, total: integer, files: integer), on_transition?: fun(msg: string) }
 ---@param cb fun(res: { ok: boolean, indexed_files?: integer, total_chunks?: integer, error?: string })
 ---@return { cancel: fun() }
 function M.index_files(paths, opts, cb)
   opts = opts or {}
+  local cfg = Config.options or {}
+  local rag_cfg = (cfg.agent and cfg.agent.rag) or {}
   local root = policy.get_workspace_root(opts)
   local ws = ensure_workspace(root)
-  local max_files = math.max(1, math.floor(tonumber(opts.max_files) or MAX_FILES))
-  local max_chunks = math.max(1, math.floor(tonumber(opts.max_chunks) or MAX_CHUNKS))
+  local max_files = math.max(1, math.floor(tonumber(opts.max_files or rag_cfg.project_max_files) or MAX_FILES))
+  local max_chunks = math.max(1, math.floor(tonumber(opts.max_chunks or rag_cfg.project_max_chunks) or MAX_CHUNKS))
+  local batch_size = opts.batch_size and math.max(1, math.floor(tonumber(opts.batch_size) or DEFAULT_BATCH_SIZE))
+    or max_chunks
 
   local pending_chunks = {}
   local pending_by_file = {}
@@ -219,42 +260,66 @@ function M.index_files(paths, opts, cb)
     return { cancel = function() end }
   end
 
-  local inputs = {}
-  for _, chunk in ipairs(pending_chunks) do
-    table.insert(
-      inputs,
-      string.format("File: %s (%d-%d)\n%s", chunk.file, chunk.start_line, chunk.end_line, chunk.text)
-    )
-  end
-
+  local total_batches = math.ceil(#pending_chunks / batch_size)
   local cancelled = false
-  local inner_handle = providers.embed({ input = inputs }, function(res)
+  local inner_handle = nil
+
+  local function run_batch(batch_idx)
     if cancelled then
       return
     end
-    if not res.ok or type(res.embeddings) ~= "table" or #res.embeddings ~= #pending_chunks then
+
+    if batch_idx > total_batches then
+      for safe_path, entry in pairs(pending_by_file) do
+        ws.files[safe_path] = entry
+        total_chunks_in_ws = total_chunks_in_ws + #entry.chunks
+      end
+      enforce_workspace_cap(ws)
+
       cb({
-        ok = false,
-        error = res.error or "Embedding provider failed during RAG indexing",
+        ok = true,
+        indexed_files = touched_files,
+        total_chunks = total_chunks_in_ws,
       })
       return
     end
 
-    for idx, chunk in ipairs(pending_chunks) do
-      chunk.vector = res.embeddings[idx]
+    local s_idx = (batch_idx - 1) * batch_size + 1
+    local e_idx = math.min(#pending_chunks, batch_idx * batch_size)
+    local inputs = {}
+    for idx = s_idx, e_idx do
+      local chunk = pending_chunks[idx]
+      table.insert(
+        inputs,
+        string.format("File: %s (%d-%d)\n%s", chunk.file, chunk.start_line, chunk.end_line, chunk.text)
+      )
     end
-    for safe_path, entry in pairs(pending_by_file) do
-      ws.files[safe_path] = entry
-      total_chunks_in_ws = total_chunks_in_ws + #entry.chunks
-    end
-    enforce_workspace_cap(ws)
 
-    cb({
-      ok = true,
-      indexed_files = touched_files,
-      total_chunks = total_chunks_in_ws,
-    })
-  end, { on_transition = opts.on_transition })
+    if opts.on_progress then
+      opts.on_progress(batch_idx, total_batches, touched_files)
+    end
+
+    inner_handle = providers.embed({ input = inputs }, function(res)
+      if cancelled then
+        return
+      end
+      if not res.ok or type(res.embeddings) ~= "table" or #res.embeddings ~= #inputs then
+        cb({
+          ok = false,
+          error = res.error or "Embedding provider failed during RAG indexing",
+        })
+        return
+      end
+
+      for offset, vec in ipairs(res.embeddings) do
+        pending_chunks[s_idx + offset - 1].vector = vec
+      end
+
+      run_batch(batch_idx + 1)
+    end, { on_transition = opts.on_transition })
+  end
+
+  run_batch(1)
 
   return {
     cancel = function()
@@ -264,6 +329,126 @@ function M.index_files(paths, opts, cb)
       end
     end,
   }
+end
+
+---@param root? string
+---@param opts? { max_files?: integer, max_depth?: integer, extensions?: string[] }
+---@return string[]
+function M.scan_project_files(root, opts)
+  opts = opts or {}
+  local safe_root = policy.get_workspace_root({ workspace_root = root })
+  local cfg = Config.options or {}
+  local rag_cfg = (cfg.agent and cfg.agent.rag) or {}
+  local max_files = math.max(1, math.floor(tonumber(opts.max_files or rag_cfg.project_max_files) or MAX_FILES))
+  local max_depth = math.max(1, math.floor(tonumber(opts.max_depth) or 5))
+
+  local ext_set = DEFAULT_EXTENSIONS
+  local ext_list = opts.extensions or rag_cfg.extensions
+  if type(ext_list) == "table" and #ext_list > 0 then
+    ext_set = {}
+    for _, ext in ipairs(ext_list) do
+      if type(ext) == "string" and ext ~= "" then
+        ext_set[ext:lower():gsub("^%.", "")] = true
+      end
+    end
+  end
+
+  local results = {}
+
+  ---@param dir string
+  ---@param depth integer
+  local function walk(dir, depth)
+    if depth > max_depth or #results >= max_files then
+      return
+    end
+    local handle = vim.uv.fs_scandir(dir)
+    if not handle then
+      return
+    end
+
+    local entries = {}
+    while true do
+      local name, typ = vim.uv.fs_scandir_next(handle)
+      if not name then
+        break
+      end
+      if not PROJECT_IGNORED_DIRS[name] and not vim.startswith(name, ".") then
+        table.insert(entries, { name = name, typ = typ })
+      end
+    end
+
+    table.sort(entries, function(a, b)
+      return a.name < b.name
+    end)
+
+    for _, child in ipairs(entries) do
+      if #results >= max_files then
+        return
+      end
+      local full = dir .. "/" .. child.name
+      if child.typ == "directory" then
+        walk(full, depth + 1)
+      elseif child.typ == "file" or child.typ == nil then
+        local ext = child.name:match("%.([^.]+)$")
+        if ext and ext_set[ext:lower()] then
+          local safe = select(1, policy.resolve_safe_path(full, safe_root))
+          if safe then
+            table.insert(results, safe)
+          end
+        end
+      end
+    end
+  end
+
+  walk(safe_root, 1)
+  return results
+end
+
+---@param opts? { workspace_root?: string, max_files?: integer, max_chunks?: integer, batch_size?: integer, max_depth?: integer, extensions?: string[], on_progress?: fun(done: integer, total: integer, files: integer), on_transition?: fun(msg: string) }
+---@param cb fun(res: { ok: boolean, fallback?: boolean, level?: string, indexed_files?: integer, total_chunks?: integer, scanned_files?: integer, error?: string })
+---@return { cancel: fun() }
+function M.index_project(opts, cb)
+  opts = opts or {}
+  if vim.tbl_isempty(Config.options) then
+    Config.setup()
+  end
+
+  local cfg = Config.options or {}
+  local rag_cfg = (cfg.agent and cfg.agent.rag) or {}
+  local models = cfg.models or {}
+  if not (models.embed and models.embed.enabled == true) then
+    cb({
+      ok = false,
+      fallback = true,
+      level = "C",
+      error = "Embed model disabled in active preset; @search: will use rg/grep fallback",
+    })
+    return { cancel = function() end }
+  end
+
+  local root = policy.get_workspace_root(opts)
+  local files = M.scan_project_files(root, opts)
+  if #files == 0 then
+    cb({ ok = true, indexed_files = 0, total_chunks = 0, scanned_files = 0 })
+    return { cancel = function() end }
+  end
+
+  return M.index_files(files, {
+    workspace_root = root,
+    max_files = opts.max_files,
+    max_chunks = opts.max_chunks,
+    batch_size = opts.batch_size or rag_cfg.batch_size or DEFAULT_BATCH_SIZE,
+    on_progress = opts.on_progress,
+    on_transition = opts.on_transition,
+  }, function(res)
+    cb({
+      ok = res.ok,
+      indexed_files = res.indexed_files,
+      total_chunks = res.total_chunks,
+      scanned_files = #files,
+      error = res.error,
+    })
+  end)
 end
 
 ---@param root string
@@ -331,7 +516,7 @@ local function fallback_grep_search(query, opts, cb)
 end
 
 ---@param query string
----@param opts? { workspace_root?: string, paths?: string[], top_k?: integer, use_rg?: boolean, decision_healthy?: boolean, on_transition?: fun(msg: string) }
+---@param opts? { workspace_root?: string, paths?: string[], scope?: "buffers"|"project", top_k?: integer, use_rg?: boolean, decision_healthy?: boolean, on_transition?: fun(msg: string) }
 ---@param cb fun(res: table)
 ---@return { cancel: fun() }
 function M.search(query, opts, cb)
@@ -371,7 +556,23 @@ function M.search(query, opts, cb)
   end
 
   local root = policy.get_workspace_root(opts)
-  local paths = opts.paths or collect_candidate_paths(root)
+  local paths = opts.paths
+  if not paths then
+    if opts.scope == "project" then
+      paths = M.scan_project_files(root, opts)
+    else
+      local ws_stats = M.stats(root)
+      if ws_stats.chunks > 0 then
+        paths = {}
+        for fpath in pairs(ensure_workspace(root).files) do
+          table.insert(paths, fpath)
+        end
+        table.sort(paths)
+      else
+        paths = collect_candidate_paths(root)
+      end
+    end
+  end
   if #paths == 0 then
     fallback_grep_search(query, opts, safe_cb)
     return handle

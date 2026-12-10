@@ -1,11 +1,11 @@
 {
   "name": "chatollama-v2",
-  "displayName": "ChatOllama.nvim v2.0 Dev Kit",
-  "version": "1.0.0",
-  "description": "Agentes especialistas, skills e regras de arquitetura derivados de docs/PRD.md para guiar a refatoração v2.0 do ChatOllama.nvim (Code Agent edge-first, Liquid AI, UI nativa Neovim 0.10+ e CI/CD).",
+  "displayName": "ChatOllama.nvim v2.x Dev Kit",
+  "version": "2.2.0",
+  "description": "Agentes especialistas, skills e regras de arquitetura para guiar o ChatOllama.nvim v2.0–v2.2.0 (Code Agent edge-first, Liquid AI, UI nativa Neovim 0.10+, Context Basket, Memória Persistente, Personas PM/Tech Lead, Extension API e CI/CD).",
   "suggestedPrompts": [
-    "Inicie a Fase 0 do roadmap do ChatOllama.nvim v2.0 (higiene do repo e CI/CD)",
-    "Implemente o preset edge_8gb (hackintosh_i5_7300u_8gb) e o cliente Ollama nativo da Fase 1",
-    "Migre actions.json para o novo sistema de templates Markdown+YAML da Fase 2"
+    "Implemente os módulos da Fase 6 (v2.2.0): Context Basket nativo, Memória Persistente de Projeto e Extension API",
+    "Adicione os 6 templates builtin de Personas PM/Tech Lead e o fluxo :ChatOllama pm com fallback edge_8gb",
+    "Execute a bateria completa de validação (hygiene, StyLua, Selene, LuaLS e mini.test) para a release v2.2.0"
   ]
 }

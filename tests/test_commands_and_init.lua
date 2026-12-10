@@ -39,7 +39,9 @@ T["plugin registration and setup stay lazy and fast"] = function()
   package.loaded["chatollama"] = nil
   package.loaded["chatollama.commands"] = nil
   package.loaded["chatollama.ui.sidebar"] = nil
+  package.loaded["chatollama.ui.basket"] = nil
   package.loaded["chatollama.providers"] = nil
+  package.loaded["chatollama.memory"] = nil
 
   local t0 = vim.uv.hrtime()
   dofile("plugin/chatollama.lua")
@@ -50,7 +52,9 @@ T["plugin registration and setup stay lazy and fast"] = function()
   expect.equality(opts.preset, "edge_8gb")
   expect.equality(elapsed_ms < 50, true)
   expect.equality(package.loaded["chatollama.ui.sidebar"], nil)
+  expect.equality(package.loaded["chatollama.ui.basket"], nil)
   expect.equality(package.loaded["chatollama.providers"], nil)
+  expect.equality(package.loaded["chatollama.memory"], nil)
 
   local cmds = vim.api.nvim_get_commands({})
   expect.no_equality(cmds.ChatOllama, nil)
@@ -58,6 +62,7 @@ T["plugin registration and setup stay lazy and fast"] = function()
   expect.equality(cmds.ChatOllamaRun, nil)
   expect.equality(cmds.ChatOllamaEditWithInstructions, nil)
   expect.equality(cmds.ChatOllamaCompleteCode, nil)
+  expect.equality(cmds.PMAgent, nil)
 end
 
 T["commands.complete provides contextual completions"] = function()
@@ -65,10 +70,16 @@ T["commands.complete provides contextual completions"] = function()
   local commands = require("chatollama.commands")
 
   local root_comp = commands.complete("p", ":ChatOllama p")
-  expect.equality(root_comp, { "prompt", "preset" })
+  expect.equality(root_comp, { "prompt", "preset", "pm", "persona" })
 
   local ranged_comp = commands.complete("p", ":1,10ChatOllama p")
-  expect.equality(ranged_comp, { "prompt", "preset" })
+  expect.equality(ranged_comp, { "prompt", "preset", "pm", "persona" })
+
+  local pm_comp = commands.complete("b", ":ChatOllama pm b")
+  expect.equality(pm_comp, { "basket" })
+
+  local basket_comp = commands.complete("r", ":ChatOllama basket r")
+  expect.equality(basket_comp, { "remove", "review" })
 
   local preset_comp = commands.complete("hack", ":ChatOllama preset hack")
   expect.equality(preset_comp, { "hackintosh_i5_7300u_8gb" })

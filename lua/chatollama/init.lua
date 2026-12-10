@@ -18,6 +18,9 @@ function M.setup(options)
   local opts = Config.setup(options)
   local prompts = require("chatollama.prompts")
   prompts.setup_hot_reload()
+  if opts.integrations and opts.integrations.pm_agent and opts.integrations.pm_agent.legacy_commands == true then
+    require("chatollama.integrations.pm_agent").register_legacy_commands()
+  end
   return opts
 end
 
@@ -79,6 +82,69 @@ end
 
 function M.stop()
   require("chatollama.commands").dispatch({ fargs = { "stop" } })
+end
+
+---@param subcmd? string
+---@param args? string[]
+function M.basket(subcmd, args)
+  local fargs = { "basket", subcmd or "open" }
+  for _, a in ipairs(args or {}) do
+    table.insert(fargs, a)
+  end
+  require("chatollama.commands").dispatch({ fargs = fargs })
+end
+
+---@param subcmd? string
+---@param args? string[]
+function M.pm(subcmd, args)
+  local fargs = { "pm", subcmd or "chat" }
+  for _, a in ipairs(args or {}) do
+    table.insert(fargs, a)
+  end
+  require("chatollama.commands").dispatch({ fargs = fargs })
+end
+
+---@param id? string
+function M.persona(id)
+  local fargs = id and { "persona", id } or { "persona" }
+  require("chatollama.commands").dispatch({ fargs = fargs })
+end
+
+---@param subcmd? string
+---@param args? string[]
+function M.session(subcmd, args)
+  local fargs = { "session", subcmd or "status" }
+  for _, a in ipairs(args or {}) do
+    table.insert(fargs, a)
+  end
+  require("chatollama.commands").dispatch({ fargs = fargs })
+end
+
+---@param subcmd? string
+function M.rag(subcmd)
+  require("chatollama.commands").dispatch({ fargs = { "rag", subcmd or "status" } })
+end
+
+---@param spec ChatOllamaExtensionSpec
+---@return boolean, string?
+function M.register_extension(spec)
+  return require("chatollama.extensions").register(spec)
+end
+
+---@param role? "chat"|"edit"|"agent"|"embed"|"router"
+---@param req table
+---@param callbacks table
+---@return { cancel: fun(), is_active: fun(): boolean }
+function M.chat_stream(role, req, callbacks)
+  return require("chatollama.providers").chat_stream(role, req, callbacks)
+end
+
+---@param req table
+---@param cb fun(res: table)
+---@param opts? { on_transition?: fun(msg: string) }
+---@return { cancel: fun() }
+function M.embed(req, cb, opts)
+  return require("chatollama.providers").embed(req, cb, opts)
 end
 
 return M

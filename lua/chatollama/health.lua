@@ -130,7 +130,7 @@ function M.check()
   local cfg = Config.options
   local inf = cfg.inference or {}
 
-  vim.health.start("ChatOllama.nvim (v2.0)")
+  vim.health.start("ChatOllama.nvim (v2.2)")
 
   -- 1. Runtime & CLI dependencies
   if vim.fn.has("nvim-0.10") == 1 then
@@ -316,6 +316,50 @@ function M.check()
     end
   else
     vim.health.warn("Could not query Ollama /api/ps: " .. tostring(ps_res.error))
+  end
+
+  -- 4. Project Memory, Basket & Extensions (v2.2)
+  vim.health.start("Project Memory, Basket & Extensions")
+  local mem_cfg = cfg.memory or {}
+  local memory = require("chatollama.memory")
+  local spath = memory.session_path()
+  vim.health.info(
+    string.format(
+      "Project memory: enabled=%s | storage=%s | max_messages=%s | session_exists=%s (%s)",
+      tostring(mem_cfg.enabled ~= false),
+      tostring(mem_cfg.storage or "data"),
+      tostring(mem_cfg.max_messages or 10),
+      tostring(vim.fn.filereadable(spath) == 1),
+      spath
+    )
+  )
+
+  local pm_bridge = require("chatollama.integrations.pm_agent")
+  local legacy_hist = pm_bridge.detect_legacy_history()
+  if legacy_hist then
+    vim.health.info(
+      string.format(
+        "Detected legacy .pm-agent-history.json at %s (import via :ChatOllama session import or auto-import)",
+        legacy_hist
+      )
+    )
+  end
+
+  local pm_installed = pm_bridge.is_installed()
+  local legacy_cmds = cfg.integrations
+    and cfg.integrations.pm_agent
+    and cfg.integrations.pm_agent.legacy_commands == true
+  vim.health.info(
+    string.format("pm-agent.nvim detected=%s | legacy :PM* aliases=%s", tostring(pm_installed), tostring(legacy_cmds))
+  )
+
+  local extensions = require("chatollama.extensions")
+  local ext_names = extensions.list()
+  if #ext_names == 0 then
+    vim.health.info("Registered extensions: none")
+  else
+    vim.health.ok("Registered extensions: " .. table.concat(ext_names, ", "))
+    extensions.run_health()
   end
 end
 

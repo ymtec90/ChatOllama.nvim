@@ -28,6 +28,10 @@ T["setup defaults to edge_8gb preset"] = function()
   expect.equality(opts.providers.decision.enabled, false)
   expect.equality(opts.prompts.enable_project_dir, false)
   expect.equality(opts.ui.layout, "sidebar")
+  expect.equality(opts.basket.max_files, 8)
+  expect.equality(opts.memory.enabled, true)
+  expect.equality(opts.memory.storage, "data")
+  expect.equality(opts.integrations.pm_agent.legacy_commands, false)
   expect.equality(opts.predefined_chat_gpt_prompts, nil)
 end
 
@@ -47,6 +51,8 @@ T["set_preset switches preset while preserving non-preset overrides"] = function
     preset = "edge_8gb",
     ui = { layout = "float" },
     providers = { ollama = { base_url = "http://127.0.0.1:11439" } },
+    integrations = { pm_agent = { legacy_commands = true } },
+    memory = { storage = "workspace" },
   })
 
   local resolved, err = Config.set_preset("balanced_16gb", { low_power = false })
@@ -54,8 +60,12 @@ T["set_preset switches preset while preserving non-preset overrides"] = function
   expect.equality(resolved, "balanced_16gb")
   expect.equality(Config.options.inference.memory_policy, "coexist_embed")
   expect.equality(Config.options.inference.num_ctx, 8192)
+  expect.equality(Config.options.basket.max_files, 16)
+  expect.equality(Config.options.agent.rag.project_max_files, 60)
   expect.equality(Config.options.ui.layout, "float")
   expect.equality(Config.options.providers.ollama.base_url, "http://127.0.0.1:11439")
+  expect.equality(Config.options.integrations.pm_agent.legacy_commands, true)
+  expect.equality(Config.options.memory.storage, "workspace")
 end
 
 T["set_preset rejects unknown preset name"] = function()

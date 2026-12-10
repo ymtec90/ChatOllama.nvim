@@ -1,49 +1,45 @@
 ---
 name: neovim-plugin-cicd
 description: >-
-  Runbook para implementar e validar higiene do repositório, testes headless com mini.test e workflows ci.yml e release.yml no GitHub Actions para o ChatOllama.nvim v2.0.
-  Use ao executar a Fase 0 ou ao manter testes, linters e automação de release.
+  Runbook para implementar e validar higiene do repositório, testes headless com mini.test e workflows ci.yml e release.yml no GitHub Actions para o ChatOllama.nvim v2.x.
+  Use ao executar a Fase 0 ou ao manter testes, linters e automação de release (incluindo v2.2.0).
 ---
 
 # CI/CD, Higiene do Repositório & Testes Headless
 
-Implementa a governança e automação descritas na Seção 10 de `docs/PRD.md`.
+Implementa a governança e automação descritas na Seção 10 de `docs/PRD.md`, mantidas e expandidas para a **v2.2.0**.
 
-## 1. Higiene do Repositório (Pré-requisito)
+## 1. Gate Completo de Higiene, Lint & Testes (Todos devem sair com código `0`)
 
-1. Localizar e remover arquivos residuais de Finder/macOS (`Icon\r`, `.DS_Store`) com `git rm` / `rm` e adicioná-los ao `.gitignore`.
-2. Remover `.github/workflows/default.yml` legado após ativar `.github/workflows/ci.yml`.
-3. Garantir ausência de URLs externas hardcoded para prompts/recursos em `lua/`.
+```bash
+bash tests/check_hygiene.sh
+stylua --check lua tests plugin
+selene lua tests plugin
+lua-language-server --check=lua --checklevel=Warning --configpath="$PWD/.luarc.json"
+nvim --headless -u NONE -l tests/validate_prompts.lua
+nvim --headless --noplugin -u tests/minimal_init.lua -c "lua MiniTest.run()" -c "qa!"
+nvim --headless -u NONE -c "helptags doc" -c "qa!" && rm -f doc/tags
+```
 
-## 2. Workflow de CI (`.github/workflows/ci.yml`)
+## 2. Invariantes Verificadas Automaticamente
 
-Configurar triggers `push` (`main`) e `pull_request` com 3 jobs:
+- `tests/check_hygiene.sh`: bloqueia `Icon\r`, `.DS_Store`, BOM UTF-8, URLs HTTP/HTTPS externas em `lua/`, `require("nui.*")`, `require("plenary.*")`, `require("telescope.*")` e APIs depreciadas (`vim.loop`, `nvim_buf_set_option`, `nvim_win_set_option`).
+- `tests/validate_prompts.lua`: valida todos os templates em `prompts/**/*.md` (21 base + 6 `prompts/persona/*.md`), checando frontmatter, `id` único, placeholders conhecidos e ausência de URLs externas.
+- `tests/minimal_init.lua`: isola `XDG_DATA_HOME` / dados de sessão para não tocar `$HOME/.local/share/nvim` real do usuário durante testes.
 
-1. **`lint-and-format` (`ubuntu-latest`):**
-   - `actions/checkout@v4`
-   - `JohnnyMorganz/stylua-action@v4` com `--check lua tests plugin` (respeitando `.stylua.toml`)
-   - `Kampfkarren/selene-action@v1` (com `selene.toml` configurado para Neovim)
-   - Checagem LuaCATS (`lua-language-server --check`) quando aplicável
-2. **`repo-hygiene` (`ubuntu-latest`):**
-   - Falhar se detectar `Icon\r` ou `.DS_Store`.
-   - Falhar se detectar chamadas HTTP externas hardcoded em `lua/`.
-   - Rodar `nvim --headless -u NONE -l tests/validate_prompts.lua` para validar todos os frontmatters YAML em `prompts/**/*.md`.
-3. **`test` (Matriz `os: [ubuntu-latest, macos-latest]` × `neovim: [stable, nightly]`):**
-   - Setup do Neovim (`rhysd/action-setup-vim@v1` ou `neovim/setup-neovim`) + `mini.test` em `tests/minimal_init.lua`.
-   - Executar `nvim --headless -u tests/minimal_init.lua -c "lua MiniTest.run()" -c "qa!"`.
+## 3. Cobertura Obrigatória (`tests/`)
 
-## 3. Workflow de CD & Governança (`.github/workflows/release.yml`, `dependabot.yml`)
+- **Núcleo v2.0–v2.1.0:** `test_presets`, `test_config`, `test_provider_ollama`, `test_provider_decision`, `test_providers_orchestrator`, `test_prompts_frontmatter`, `test_prompts_store`, `test_prompts_editor`, `test_context_budget`, `test_context_project`, `test_context_rag`, `test_agent_policy`, `test_agent_tools`, `test_agent_loop`, `test_ui_sidebar`, `test_ui_diff`, `test_ui_winbar_picker`, `test_commands_and_init`, `test_health`.
+- **Expansão v2.2.0:**
+  - `tests/test_context_basket.lua`
+  - `tests/test_memory_session.lua`
+  - `tests/test_pm_and_personas.lua`
+  - `tests/test_rag_project.lua`
+  - `tests/test_extensions_and_pm_bridge.lua`
+- Usar sempre mocks determinísticos de `vim.system()` (nunca depender de rede externa ou daemon Ollama real no CI).
 
-- **`googleapis/release-please-action@v4`** em `push` para `main`: gera PR de release via Conventional Commits, atualiza `CHANGELOG.md`, cria tag SemVer e GitHub Release.
-- **`kdheepak/panvimdoc`**: gera/atualiza `doc/chatollama.txt` automaticamente na publicação da release.
-- **`.github/dependabot.yml`**: atualizações semanais de `github-actions`.
+## 4. Workflows de CI/CD
 
-## 4. Padrão de Testes Headless (`tests/`)
-
-- Migrar `lua/tests/chatollama/utils_spec.lua` e `lua/tests/chatollama/context/project_spec.lua` para `mini.test`.
-- Mockar `vim.system()` de forma determinística (nunca depender de rede ou Ollama real no CI).
-- Cobrir obrigatoriamente: presets (`edge_8gb` / `hackintosh_i5_7300u_8gb`), streaming NDJSON, unload `keep_alive = 0`, parser YAML frontmatter, store 3 camadas + copy-on-write, `Context Budget` e política de segurança de tools (3 níveis + `denylist` + undo).
-
-## Validação
-- Rodar `stylua --check`, `selene` (se instalado) e `nvim --headless -u tests/minimal_init.lua -c "lua MiniTest.run()" -c "qa!"` localmente antes de concluir.
-- Conferir sintaxe YAML de `.github/workflows/ci.yml` e `.github/workflows/release.yml`.
+- `.github/workflows/ci.yml`: jobs `lint-and-format` (`StyLua`, `Selene`, `LuaLS`), `repo-hygiene` (`check_hygiene.sh` + `validate_prompts.lua`) e `test` (matriz Linux + macOS).
+- `.github/workflows/release.yml`: `release-please-action@v4` guiado por Conventional Commits + validação `:helptags doc` em `doc/chatollama.txt`.
+- `.github/dependabot.yml`: atualizações semanais de `github-actions`.

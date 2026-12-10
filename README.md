@@ -5,7 +5,7 @@
 
 > 🌐 **Language:** **English** | [Português (PT-BR)](docs/README.pt-BR.md)
 
-`ChatOllama.nvim` v2.1 is a **zero-dependency, 100% offline-first modular harness and low-footprint Code Agent for Neovim (`>= 0.10.0`)**, built natively around the local [Ollama](https://ollama.com/) HTTP API and calibrated for **Liquid AI** edge models (`LFM3`, `LFM2.5-embedding`, `d1` / `LFM2.5-encoder`).
+`ChatOllama.nvim` v2.2 is a **zero-dependency, 100% offline-first modular harness and low-footprint Code Agent for Neovim (`>= 0.10.0`)**, built natively around the local [Ollama](https://ollama.com/) HTTP API and calibrated for **Liquid AI** edge models (`LFM3`, `LFM2.5-embedding`, `d1` / `LFM2.5-encoder`), now including native **Context Basket**, **Persistent Project Memory**, **PM / Tech Lead Personas**, **Project-Scope RAG**, and a public **Extension API** with an optional **[pm-agent.nvim](https://github.com/ymtec90/pm-agent.nvim) bridge**.
 
 - **Zero Mandatory Dependencies:** `nui.nvim`, `plenary.nvim`, and `telescope.nvim` have been completely removed from the core (`snacks.picker`, `fzf-lua`, and `telescope.nvim` remain optional `vim.ui.select` adapters).
 - **100% Offline-First:** zero external runtime network requests (remote prompt fetching has been retired); every prompt template ships inside the repository.
@@ -26,7 +26,7 @@
 - [Liquid AI Orchestration, Prompts & Code Agent](#liquid-ai-orchestration-prompts--code-agent)
 - [Plugin Structure & Architecture](#plugin-structure--architecture)
 - [Target Hardware Profile & Modern Laptop Comparisons](#target-machine-characteristics--modern-laptop-comparisons)
-- [v2.0 Roadmap Status](#v20-roadmap-status)
+- [v2.x Roadmap Status](#v2x-roadmap-status)
 - [Contributing](#contributing)
 - [Credits & Acknowledgments](#credits--acknowledgments)
 
@@ -183,12 +183,36 @@ require("chatollama").setup({
   agent = {
     max_steps = 5,
     rag = {
-      auto_index = false, -- Strictly on-demand when @search:<query> runs
+      auto_index = false, -- Strictly on-demand when @search:<query> or :ChatOllama rag index runs
+      project_max_files = 25,
+      project_max_chunks = 80,
+      batch_size = 20,
     },
     shell_policy = {
       confirm = true,
       allowlist = { "git status", "git diff" },
       denylist = { "rm -rf", "sudo", "mkfs", "dd if=" },
+    },
+  },
+
+  basket = {
+    max_files = 8,
+    max_lines_per_file = 150,
+    auto_attach = false, -- Set true to attach @basket automatically when non-empty
+  },
+
+  memory = {
+    enabled = true,
+    storage = "data", -- "data" (stdpath("data")/chatollama/sessions) | "workspace" (.chatollama/history.json)
+    max_messages = 10,
+    compress_chars = 12000,
+    import_pm_agent_history = true, -- Auto-imports .pm-agent-history.json without modifying the original
+  },
+
+  integrations = {
+    pm_agent = {
+      legacy_commands = false, -- Opt-in :PMAgent, :PMReview, :PMAdd, :PMBasket, :PMProject, :PMAction aliases
+      sync_basket = false,
     },
   },
 
@@ -222,12 +246,18 @@ All workflows converge into the unified `:ChatOllama` command with contextual ta
 | `:ChatOllama models` | Select active model via `/api/tags` (shows `[resident]`, checks `ram_budget_mb`, caps `num_ctx` via `/api/show`) |
 | `:ChatOllama status` | Print preset, memory policy, `num_ctx`, `ram_budget_mb`, fallback level, and last `tok/s` |
 | `:ChatOllama stop` | Cancel active generation and unload resident models (`keep_alive = 0`) across providers |
-| `:checkhealth chatollama` | Inspect Neovim version, CPUs, RAM/swap, `OLLAMA_*` env vars, daemon health, and Liquid AI level |
+| `:ChatOllama basket [open\|add\|remove\|clear\|review\|import]` | Manage multi-file Context Basket (`@basket`) in a native float with token budget stats |
+| `:ChatOllama pm [chat\|review\|basket\|action\|project]` | Tech Lead / PM workflows (`pm_tech_lead` persona, buffer/basket reviews, 5 PM actions, Project RAG) |
+| `:ChatOllama persona [id\|list\|clear]` | Activate, list, or clear the active session persona (`@<id>` badge in winbar) |
+| `:ChatOllama session [status\|load\|save\|clear\|compact\|import\|export]` | Manage persistent workspace sessions, `/compact` summaries, and `.pm-agent-history.json` import |
+| `:ChatOllama rag [index\|status\|clear]` | Run on-demand batched project RAG indexing (`Level B/A`) or inspect/clear vector cache |
+| `:checkhealth chatollama` | Inspect Neovim version, CPUs, RAM/swap, `OLLAMA_*` env vars, daemon health, memory & extensions |
 | `:help chatollama` | Open built-in Vimdoc ([doc/chatollama.txt](doc/chatollama.txt)) |
 
 ### Sidebar & Inline Diff Keymaps
 
-- **Sidebar (`ui/sidebar.lua`):** `<C-s>` (Normal/Insert) or `<CR>` (Normal) to submit (supports `@file:`, `@buffer`, `@selection`, `@lsp`, `@diagnostics`, `@project`, `@search:`, `/clear`, `/stop`, `/agent`, `/chat`, `/preset`, and `<C-Space>` omnifunc completion), `<C-p>` / `<C-n>` prompt history, `gl` toggle docked/float (`80%×80%`), `gc` clear, `<C-c>` cancel, `q` close, `]c` / `[c` jump code blocks, `y` copy code block to `+` register.
+- **Sidebar (`ui/sidebar.lua`):** `<C-s>` (Normal/Insert) or `<CR>` (Normal) to submit (supports `@basket`, `@file:`, `@buffer`, `@selection`, `@lsp`, `@diagnostics`, `@project`, `@search:`, `/basket`, `/persona`, `/compact`, `/save`, `/clear`, `/stop`, `/agent`, `/chat`, `/preset`, and `<C-Space>` omnifunc completion), `<C-p>` / `<C-n>` prompt history, `gl` toggle docked/float (`80%×80%`), `gc` clear, `<C-c>` cancel, `q` close, `]c` / `[c` jump code blocks, `y` copy code block to `+` register.
+- **Context Basket (`ui/basket.lua`):** `dd` remove file line, `a` add source buffer, `c` clear basket, `<CR>` confirm and review `@basket`, `q` / `<Esc>` close.
 - **Inline Diff (`ui/diff.lua`):** `a` accept current hunk, `A` accept all hunks (atomic `u` undo via `nvim_buf_set_lines`), `r` reject, `d` toggle unified diff view, `]h` / `[h` navigate hunks, `e` refine instruction.
 
 Suggested WhichKey registration:
@@ -240,10 +270,21 @@ wk.add({
   { "<leader>ce", "<cmd>ChatOllama edit<CR>", desc = "Inline Edit", mode = { "n", "v" } },
   { "<leader>cr", "<cmd>ChatOllama run<CR>", desc = "Run Prompt Template", mode = { "n", "v" } },
   { "<leader>cp", "<cmd>ChatOllama prompt list<CR>", desc = "Manage Prompts" },
+  { "<leader>cb", "<cmd>ChatOllama basket<CR>", desc = "Context Basket" },
+  { "<leader>ct", "<cmd>ChatOllama pm chat<CR>", desc = "PM / Tech Lead" },
   { "<leader>cm", "<cmd>ChatOllama models<CR>", desc = "Select Model" },
   { "<leader>cs", "<cmd>ChatOllama status<CR>", desc = "Status & Telemetry" },
 })
 ```
+
+### `pm-agent.nvim` Integration & Extension API (`v2.2.0`)
+
+`ChatOllama.nvim` v2.2.0 natively incorporates the 4 core workflows of [pm-agent.nvim](https://github.com/ymtec90/pm-agent.nvim) without `nui.nvim` or `plenary.nvim`, calibrated to `edge_8gb`:
+
+- **Context Basket (`@basket`):** Accumulate workspace-confined files across buffers, inspect lines/KB/tokens against the 40% `num_ctx` budget in `ui/basket.lua`, and send them together.
+- **Persistent Project Memory:** Saves per-workspace sessions cleanly under `stdpath("data")/chatollama/sessions/` (keeping `git status` clean), supports sliding-window trimming + `/compact`, and automatically imports `.pm-agent-history.json` non-destructively.
+- **PM / Tech Lead Personas:** 6 built-in English templates in `prompts/persona/` (`pm_tech_lead`, `pm_code_review`, `pm_architecture`, `pm_task_breakdown`, `pm_tdd_planning`, `pm_tech_debt`) that reply in the user's language and can be customized via copy-on-write (`:ChatOllama prompt edit`).
+- **Extension API & Optional Bridge:** External plugins can call `require("chatollama").register_extension({ name, prompts_dir, personas, context_sources, subcommands, on_health })`, and setting `integrations.pm_agent.legacy_commands = true` enables opt-in `:PMAgent`, `:PMReview`, `:PMAdd`, `:PMBasket`, `:PMProject`, and `:PMAction` aliases.
 
 ---
 
@@ -254,7 +295,7 @@ wk.add({
   - **Level B (On-Demand Embeddings):** deterministic Lua intent heuristic + on-demand in-memory cosine RAG (`LFM2.5-embedding` via `/api/embed`).
   - **Level C (Single Generator — `edge_8gb` Default):** `LFM3` (or any configured Ollama model) with zero model swapping, using `rg`/`grep` + `vim.diagnostic` + `@refs`.
 - **Memory Policy (`single_active`):** when switching between `embed`, `router`, and `chat`/`agent`/`edit`, the orchestrator checks `/api/ps`, unloads prior models (`keep_alive = 0`) on their owning provider, and updates the winbar (`[unloading ... -> loading ...]`).
-- **3-Layer Prompt Catalog (`prompts/`):** resolves `builtin` → `user` (`stdpath("config")/chatollama/prompts/`) → `project` (opt-in `.chatollama/prompts/`) with automatic copy-on-write when editing builtins and instant hot-reload on save (`BufWritePost`).
+- **4-Layer Prompt Catalog (`prompts/`):** resolves `builtin` → `extension` → `user` (`stdpath("config")/chatollama/prompts/`) → `project` (opt-in `.chatollama/prompts/`) with automatic copy-on-write when editing builtins/extensions and instant hot-reload on save (`BufWritePost`).
 - **Code Agent Safety & Context Budget:**
   - **Closed 6-tool MVP set:** `read_file` (150 lines / 6 KB), `search_grep` (30 matches), `list_files` (depth `<= 3`, 80 entries), `diagnostics_lsp` (25 diagnostics), `edit_buffer_diff` (preview + native `u` undo), `run_shell` (`15s` timeout, `4 KB` head+tail truncation).
   - **3-level security gate:** workspace-confined reads with realpath anti-traversal/symlink checks (Level 1), explicit diff preview (Level 2), and interactive shell confirmation enforcing an unbypassable destructive `denylist` plus hardened `allowlist` argument validation (Level 3).
@@ -279,30 +320,34 @@ wk.add({
 │   └── README.pt-BR.md              # Portuguese documentation
 ├── plugin/
 │   └── chatollama.lua               # Lazy command registration (:ChatOllama)
-├── prompts/                         # 21 offline Markdown + YAML frontmatter templates
+├── prompts/                         # 27 offline Markdown + YAML frontmatter templates
 │   ├── agent/                       # agent_coder, agent_debugger, architecture_reviewer
 │   ├── coding/                      # fix_bugs, add_tests, explain_code, refactor_minimal, pr_reviewer, ...
 │   ├── diagnostics/                 # fix_diagnostic, fix_diagnostics, explain_diagnostic
+│   ├── persona/                     # pm_tech_lead, pm_code_review, pm_architecture, pm_task_breakdown, pm_tdd_planning, pm_tech_debt
 │   └── writing/                     # commit_message, summarize, translate, grammar_correction, keywords
 ├── lua/chatollama/
-│   ├── init.lua                     # Public setup(), highlights, hot-reload hook, Lua API
-│   ├── config.lua                   # Schema v2, preset deep-merge & runtime preset switching
+│   ├── init.lua                     # Public setup(), highlights, hot-reload hook, Extension & Lua API
+│   ├── config.lua                   # Schema v2.x, preset deep-merge & runtime preset switching
 │   ├── commands.lua                 # :ChatOllama subcommand router, template runner, tab completion
-│   ├── health.lua                   # :checkhealth chatollama (CPU, RAM/swap, env vars, Ollama/decision)
+│   ├── extensions.lua               # Extension registry (prompts_dir, personas, @sources, subcommands, health)
+│   ├── health.lua                   # :checkhealth chatollama (CPU, RAM/swap, env vars, Ollama, memory, extensions)
 │   ├── presets/                     # edge_8gb (alias hackintosh_i5_7300u_8gb), balanced_16gb, custom
 │   ├── providers/                   # Contract orchestrator (single_active/unload_all) + ollama, openai_compat, decision
-│   ├── prompts/                     # Pure-Lua YAML frontmatter parser, 3-layer store (CoW + BufWritePost), CRUD editor
-│   ├── context/                     # @refs resolver, Context Budget packer, LSP, project detection, on-demand RAG
+│   ├── prompts/                     # Pure-Lua YAML frontmatter parser, 4-layer store (CoW + BufWritePost), CRUD editor
+│   ├── memory/                      # Persistent per-workspace JSON sessions, /compact & .pm-agent-history.json import
+│   ├── integrations/                # Optional zero-dep pm-agent.nvim bridge (opt-in :PM* aliases & basket import)
+│   ├── context/                     # @refs + @basket resolver, Context Budget packer, LSP, project detection, RAG
 │   ├── agent/                       # Step loop (max_steps = 5, loop guard), 3-level policy & 6 isolated tools
-│   └── ui/                          # Zero-dep Markdown sidebar, inline extmark diff, winbar telemetry, vim.ui picker
-└── tests/                           # 139 headless mini.test specs, vim.system mocks, prompt & hygiene validators
+│   └── ui/                          # Zero-dep Markdown sidebar, native basket float, inline extmark diff, winbar, picker
+└── tests/                           # 156 headless mini.test specs, vim.system mocks, prompt & hygiene validators
 ```
 
 ### Runtime Request Flow
 
 1. `:ChatOllama` (in [plugin/chatollama.lua](plugin/chatollama.lua)) dispatches lazily to [commands.lua](lua/chatollama/commands.lua) or [ui/sidebar.lua](lua/chatollama/ui/sidebar.lua).
 2. In Agent mode, [agent/loop.lua](lua/chatollama/agent/loop.lua) calls `route_intent_async` (`d1` via [providers/decision.lua](lua/chatollama/providers/decision.lua) in Level A, or Lua heuristics in Levels B/C) while keeping a cancel handle.
-3. [context/init.lua](lua/chatollama/context/init.lua) resolves `@buffer`, `@selection`, `@file:`, `@lsp`, `@diagnostics`, `@project`, and async `@search:` (using on-demand vector search in [context/rag.lua](lua/chatollama/context/rag.lua) or `rg`/`grep` fallback), then [context/budget.lua](lua/chatollama/context/budget.lua) packs messages strictly within `num_ctx`.
+3. [context/init.lua](lua/chatollama/context/init.lua) resolves `@basket`, `@buffer`, `@selection`, `@file:`, `@lsp`, `@diagnostics`, `@project`, extension `@sources`, and async `@search:` (using on-demand vector search in [context/rag.lua](lua/chatollama/context/rag.lua) or `rg`/`grep` fallback), then [context/budget.lua](lua/chatollama/context/budget.lua) packs messages strictly within `num_ctx`.
 4. [providers/init.lua](lua/chatollama/providers/init.lua) enforces `single_active` or `coexist_embed` via `/api/ps` and `keep_alive = 0` unloads, then streams NDJSON chunks through `vim.system()` (`curl`) and updates [ui/winbar.lua](lua/chatollama/ui/winbar.lua).
 5. Tool calls pass through [agent/policy.lua](lua/chatollama/agent/policy.lua) (auto read-only vs. [ui/diff.lua](lua/chatollama/ui/diff.lua) preview vs. explicit shell prompt) until completion or `max_steps`.
 
@@ -347,7 +392,7 @@ Every default inside [edge_8gb.lua](lua/chatollama/presets/edge_8gb.lua) exists 
 
 ---
 
-## v2.0 Roadmap Status
+## v2.x Roadmap Status
 
 All architectural milestones defined in [docs/PRD.md](docs/PRD.md) are complete:
 
@@ -360,6 +405,7 @@ All architectural milestones defined in [docs/PRD.md](docs/PRD.md) are complete:
 | **Phase 3** | Zero-dependency native UI (Markdown sidebar, inline extmark diff + undo, telemetry winbar, `vim.ui.select`) & `:ChatOllama` | ✅ Done |
 | **Phase 4** | Low-footprint Code Agent (`max_steps = 5`), 6 closed MVP tools, 3-level security gate, proportional `Context Budget` | ✅ Done |
 | **Phase 5** | Liquid AI orchestration (`LFM2.5-embedding`, `decision` `d1`/`LFM2.5-encoder`, Levels A/B/C), v1 shims, Vimdoc & `v2.0.0` release | ✅ Done |
+| **Phase 6 (`v2.2.0`)** | Hybrid `pm-agent.nvim` integration: Context Basket (`@basket`), Persistent Project Memory, 6 PM/Tech Lead Personas, Project RAG, Extension API & optional bridge | ✅ Done |
 
 ---
 

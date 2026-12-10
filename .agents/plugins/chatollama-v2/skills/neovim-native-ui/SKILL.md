@@ -1,40 +1,43 @@
 ---
 name: neovim-native-ui
 description: >-
-  Runbook para construir a interface nativa zero-dependências do ChatOllama.nvim v2.0 (Neovim >= 0.10): sidebar Markdown, diff inline com extmarks, winbar de telemetria, vim.ui.select, comando unificado :ChatOllama e shims vim.deprecate().
-  Use ao trabalhar na Fase 3 ou ao modificar lua/chatollama/ui/ e commands.lua.
+  Runbook para construir a interface nativa zero-dependências do ChatOllama.nvim v2.x (Neovim >= 0.10): sidebar Markdown, UI do Context Basket, diff inline com extmarks, winbar de telemetria, vim.ui.select, comando unificado :ChatOllama e aliases opt-in.
+  Use ao trabalhar nas Fases 3 ou 6 ou ao modificar lua/chatollama/ui/ e commands.lua.
 ---
 
 # Interface Nativa Zero Dependências (Neovim 0.10+)
 
-Substitui `flows/chat/base.lua`, `code_edits.lua` e `flows/chat/tokens.lua` por componentes leves e nativos, conforme as Seções 7 e 9 de `docs/PRD.md`.
+Componentes visuais leves e nativos conforme Seções 7 e 9 de `docs/PRD.md`, estendidos na **v2.2.0** com o gerenciador visual do Context Basket, personas ativas, sessão persistente e subcomandos PM/RAG/extensões.
 
 ## Restrições Obrigatórias
 - **Proibido** importar `nui.*`, `plenary.*` ou exigir `telescope.nvim`.
 - **Proibido** usar `nvim_buf_set_option` ou `nvim_win_set_option`; usar `vim.api.nvim_set_option_value(name, val, { buf = ... | win = ... })`.
-- Startup do plugin em `plugin/chatollama.lua` deve ser lazy (`< 15 ms`), registrando comandos e keymaps mínimos antes de carregar módulos pesados.
+- Startup do plugin em `plugin/chatollama.lua` e `init.lua:setup()` deve ser lazy (`< 15 ms`), sem carregar `ui/sidebar`, `ui/basket`, `memory` ou `providers`.
 
-## Componentes a Implementar (`lua/chatollama/ui/`)
+## Componentes (`lua/chatollama/ui/`)
 
-1. **`sidebar.lua` — Sidebar de Chat & Agent:**
+1. **`sidebar.lua` — Sidebar de Chat, Persona & Sessão:**
    - Layout padrão: split vertical à direita (`width = 0.42`), alternável via `gl` para janela flutuante centralizada (`80% × 80%`) via `vim.api.nvim_open_win`.
-   - Buffer principal com `filetype = "markdown"` (Treesitter/conceal nativo), renderização incremental de streaming sem travar cursor e folds fechados por padrão para blocos de `Tool Call` / `Tool Output`.
-   - Caixa de input integrada na base com ajuste automático de altura, histórico (`<C-p>`/`<C-n>`) e completion de `@refs` e `/comandos`.
-2. **`diff.lua` — Preview e Edição Inline:**
-   - Substitui as 4 janelas de `code_edits.lua` por diff inline/split com extmarks (`ChatOllamaDiffAdd`, `ChatOllamaDiffDel`).
-   - Atalhos consistentes: `a` (aceitar hunk/tudo), `r` (rejeitar), `d` (alternar inline/unified), `e` (refinar instrução), `]h`/`[h` (navegar hunks).
-   - Aplicar mudanças com `nvim_buf_set_lines` garantindo reversibilidade com `u`.
-3. **`winbar.lua` — Telemetria Local:**
-   - Exibir formato compacto: `[edge_8gb] · lfm3:1.7b · ctx 1.4k/4.0k · 11.4 tok/s · RAM ~1.3 GB`.
-   - Indicar estados transitórios (`[unloading embed -> loading lfm3]`, `[awaiting approval]`).
-4. **`picker.lua` — Seleção Desacoplada:**
-   - Usar `vim.ui.select` e `vim.ui.input` por padrão.
-   - Detectar opcionalmente `snacks.picker`, `fzf-lua` ou `telescope.nvim` via `pcall(require, ...)` quando `ui.picker == "auto"` para habilitar previews ricos sem criar dependência obrigatória.
+   - Buffer principal com `filetype = "markdown"`, streaming incremental, folds para `Tool Call` / `Tool Output`.
+   - Input multilinha com histórico (`<C-p>`/`<C-n>`) e autocomplete (`<C-Space>`) para `@basket`, `@refs`, `@ext`, `/basket`, `/persona`, `/compact`, `/save`, `/clear`, `/stop`, `/agent`, `/chat`, `/preset`.
+   - Carrega sessão persistida em `M.open()` (quando `memory.enabled == true`) e salva automaticamente ao concluir turnos (`on_done`), combinando persona ativa + `session_summary` no `system_prompt`.
+2. **`basket.lua` — Gerenciador Nativo do Context Basket:**
+   - Janela flutuante centralizada (`65% × 45%`, `border = "rounded"`) via `vim.api.nvim_open_win`.
+   - Título dinâmico com contagem, tokens estimados vs. orçamento de `num_ctx` e flag `[OVER BUDGET]`.
+   - Linhas `<rel_path> │ <lines> lines │ <size> │ ~<tokens> tok`; keymaps `dd`, `a`, `c`, `<CR>`, `q`/`<Esc>`.
+3. **`diff.lua` — Preview e Edição Inline:**
+   - Diff inline/split com extmarks (`ChatOllamaDiffAdd`, `ChatOllamaDiffDel`), aplicando com `nvim_buf_set_lines` (undo nativo `u`), atalhos `a`/`A`/`r`/`d`/`e`/`]h`/`[h`.
+4. **`winbar.lua` — Telemetria Local:**
+   - Formato compacto: `[edge_8gb] · @pm_tech_lead · lfm3:1.7b-q4_K_M · ctx 1.4k/4.0k · 11.4 tok/s · RAM ~1.3 GB · basket:3`.
+   - Indicar estados transitórios (`[unloading embed -> loading lfm3]`, `[indexing 2/4]`, `[awaiting approval]`).
+5. **`picker.lua` — Seleção Desacoplada:**
+   - `vim.ui.select` e `vim.ui.input` por padrão, com adapters opcionais via `pcall(require, ...)` para `snacks.picker`, `fzf-lua` e `telescope.nvim`.
 
-## Comando Unificado & Shims (`commands.lua`, `init.lua`)
+## Comando Unificado & Aliases Opt-in (`commands.lua`, `init.lua`)
 
-- Registrar `:ChatOllama <subcmd>` (`chat`, `agent`, `edit`, `run`, `prompt`, `preset`, `models`, `status`, `stop`) com autocompletar contextual.
-- Manter shims com `vim.deprecate()` por 1 ciclo minor (`v2.0` → `v2.1`) para `openai_params`, `openai_edit_params`, `:ChatOllamaActAs`, `:ChatOllamaRun`, `:ChatOllamaEditWithInstructions` e `:ChatOllamaCompleteCode`.
+- Subcomandos core de `:ChatOllama`: `chat`, `agent`, `edit`, `run`, `prompt`, `preset`, `models`, `status`, `stop`, `basket`, `pm`, `persona`, `session`, `rag` (+ subcomandos dinâmicos registrados por extensões, sem permitir sobrescrita dos core).
+- Os shims v1 (`openai_params`, `:ChatOllamaRun`, etc.) foram removidos na `v2.1.0`.
+- Aliases `:PM*` (`:PMAgent`, `:PMReview`, `:PMAdd`, `:PMBasket`, `:PMProject`, `:PMAction`) existem apenas quando `integrations.pm_agent.legacy_commands = true`.
 
 ## Validação
-- Testar abertura/fechamento da sidebar e aplicação/undo de diffs em sessão Neovim headless (`nvim --headless -u tests/minimal_init.lua`) sem nenhum plugin de terceiros instalado no `runtimepath`.
+- Testar abertura/fechamento da sidebar, UI do `basket`, aplicação/undo de diffs e completions de `:ChatOllama` em sessão Neovim headless (`nvim --headless --noplugin -u tests/minimal_init.lua`) sem plugins de terceiros.

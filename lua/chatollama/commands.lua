@@ -9,8 +9,34 @@ local sidebar = require("chatollama.ui.sidebar")
 
 local M = {}
 
-local SUBCOMMANDS = { "chat", "agent", "edit", "run", "prompt", "preset", "models", "status", "stop" }
+local SUBCOMMANDS = {
+  "chat",
+  "agent",
+  "edit",
+  "run",
+  "prompt",
+  "preset",
+  "models",
+  "status",
+  "stop",
+  "basket",
+  "pm",
+  "persona",
+  "session",
+  "rag",
+}
 local PROMPT_SUBCOMMANDS = { "list", "new", "edit", "clone", "reset", "delete" }
+local BASKET_SUBCOMMANDS = { "open", "add", "remove", "clear", "review", "import" }
+local PM_SUBCOMMANDS = { "chat", "review", "basket", "action", "project" }
+local PM_ACTIONS = {
+  "pm_code_review",
+  "pm_architecture",
+  "pm_task_breakdown",
+  "pm_tdd_planning",
+  "pm_tech_debt",
+}
+local SESSION_SUBCOMMANDS = { "status", "load", "save", "clear", "compact", "import", "export" }
+local RAG_SUBCOMMANDS = { "index", "status", "clear" }
 
 local function ensure_setup()
   if vim.tbl_isempty(Config.options) then
@@ -231,6 +257,432 @@ local function execute_template(template_id, args, opts)
   })
 end
 
+---@param extra_prompt? string
+local function start_basket_review(extra_prompt)
+  local basket = require("chatollama.context.basket")
+  if basket.count() == 0 then
+    vim.notify("ChatOllama basket is empty. Use :ChatOllama basket add first.", vim.log.levels.WARN)
+    return
+  end
+  local function dispatch_review(instruction)
+    local suffix = (instruction and vim.trim(instruction) ~= "") and vim.trim(instruction)
+      or "Review the integration, architecture, and potential issues across these files."
+    sidebar.open({ mode = sidebar.get_state().mode })
+    sidebar.send("@basket\n\n" .. suffix)
+  end
+  if extra_prompt and vim.trim(extra_prompt) ~= "" then
+    dispatch_review(extra_prompt)
+  else
+    picker.input({ prompt = "Basket review focus: " }, function(input_instr)
+      if input_instr and vim.trim(input_instr) ~= "" then
+        dispatch_review(input_instr)
+      end
+    end)
+  end
+end
+
+---@param action string
+---@param args string[]
+local function handle_basket(action, args)
+  local basket = require("chatollama.context.basket")
+  local ui_basket = require("chatollama.ui.basket")
+  local sub = (action and action ~= "") and action or "open"
+
+  if sub == "add" then
+    local target = args[1]
+    local ok, res
+    if target and target ~= "" then
+      ok, res = basket.add(target)
+    else
+      ok, res = basket.add_current_buffer()
+    end
+    if ok and type(res) == "table" then
+      sidebar.update_winbar({ basket_count = basket.count() })
+      vim.notify("Added to basket: " .. tostring(res.rel_path), vim.log.levels.INFO)
+    else
+      vim.notify("ChatOllama basket: " .. tostring(res), vim.log.levels.WARN)
+    end
+  elseif sub == "remove" then
+    local target = args[1]
+    if target and target ~= "" then
+      local removed = basket.remove(target)
+      sidebar.update_winbar({ basket_count = basket.count() })
+      vim.notify(
+        removed and ("Removed from basket: " .. target) or ("Not in basket: " .. target),
+        removed and vim.log.levels.INFO or vim.log.levels.WARN
+      )
+    else
+      local items = basket.list()
+      if #items == 0 then
+        vim.notify("ChatOllama basket is empty", vim.log.levels.INFO)
+        return
+      end
+      picker.select(items, {
+        prompt = "Remove file from basket:",
+        format_item = function(item)
+          return string.format("%s (%d lines, %s)", item.rel_path, item.stats.lines, item.stats.size_str)
+        end,
+      }, function(choice)
+        if choice then
+          basket.remove(choice.path)
+          sidebar.update_winbar({ basket_count = basket.count() })
+          vim.notify("Removed from basket: " .. choice.rel_path, vim.log.levels.INFO)
+        end
+      end)
+    end
+  elseif sub == "clear" then
+    basket.clear()
+    sidebar.update_winbar({ basket_count = 0 })
+    vim.notify("ChatOllama basket cleared", vim.log.levels.INFO)
+  elseif sub == "review" then
+    start_basket_review(table.concat(args, " "))
+  elseif sub == "import" then
+    local ok, count_or_err = require("chatollama.integrations.pm_agent").import_basket()
+    if ok then
+      sidebar.update_winbar({ basket_count = basket.count() })
+      vim.notify(
+        string.format("Imported %d file(s) from pm-agent.nvim basket", tonumber(count_or_err) or 0),
+        vim.log.levels.INFO
+      )
+    else
+      vim.notify("ChatOllama basket import: " .. tostring(count_or_err), vim.log.levels.WARN)
+    end
+  elseif sub == "open" then
+    ui_basket.open({
+      source_buf = vim.api.nvim_get_current_buf(),
+      on_confirm = function(files)
+        sidebar.update_winbar({ basket_count = #files })
+        if #files > 0 then
+          start_basket_review(table.concat(args, " "))
+        end
+      end,
+    })
+  else
+    vim.notify("Unknown basket subcommand: " .. tostring(sub), vim.log.levels.WARN)
+  end
+end
+
+---@return table[]
+local function collect_all_personas()
+  local items = prompts.list({ category = "persona" })
+  local seen = {}
+  local out = {}
+  for _, tpl in ipairs(items) do
+    seen[tpl.id] = true
+    table.insert(out, {
+      id = tpl.id,
+      title = tpl.meta.title or tpl.id,
+      source = tpl.source_layer,
+      mode = tpl.meta.mode or "chat",
+    })
+  end
+  for _, ext_p in ipairs(require("chatollama.extensions").list_personas()) do
+    if not seen[ext_p.id] then
+      table.insert(out, {
+        id = ext_p.id,
+        title = ext_p.title or ext_p.id,
+        source = "extension:" .. tostring(ext_p.ext),
+        mode = ext_p.mode or "chat",
+      })
+    end
+  end
+  table.sort(out, function(a, b)
+    return a.id < b.id
+  end)
+  return out
+end
+
+---@param action string
+local function handle_persona(action)
+  if action == "clear" or action == "off" or action == "none" then
+    sidebar.set_persona(nil)
+    vim.notify("ChatOllama persona cleared", vim.log.levels.INFO)
+    return
+  end
+
+  if action and action ~= "" and action ~= "list" then
+    local ok, err = sidebar.set_persona(action)
+    if ok then
+      vim.notify("ChatOllama persona set to: " .. action, vim.log.levels.INFO)
+    else
+      vim.notify("ChatOllama persona: " .. tostring(err), vim.log.levels.WARN)
+    end
+    return
+  end
+
+  local personas = collect_all_personas()
+  if #personas == 0 then
+    vim.notify("No persona templates found", vim.log.levels.INFO)
+    return
+  end
+  table.insert(personas, 1, { id = "clear", title = "Clear active persona", source = "builtin", mode = "chat" })
+
+  picker.select(personas, {
+    prompt = "Select active persona:",
+    format_item = function(p)
+      if p.id == "clear" then
+        return "[clear] Disable active persona"
+      end
+      return string.format("[%s] %s — %s (%s)", p.source, p.id, p.title, p.mode)
+    end,
+  }, function(choice)
+    if not choice then
+      return
+    end
+    if choice.id == "clear" then
+      sidebar.set_persona(nil)
+      vim.notify("ChatOllama persona cleared", vim.log.levels.INFO)
+    else
+      sidebar.set_persona(choice.id)
+      vim.notify("ChatOllama persona set to: " .. choice.id, vim.log.levels.INFO)
+    end
+  end)
+end
+
+---@param action string
+---@param args string[]
+---@param opts table
+local function handle_pm(action, args, opts)
+  local sub = (action and action ~= "") and action or "chat"
+  local extra = table.concat(args, " ")
+
+  if sub == "chat" then
+    sidebar.open({ mode = "chat" })
+    sidebar.set_persona("pm_tech_lead", { silent = true })
+    if extra ~= "" then
+      sidebar.send(extra, { role = "chat" })
+    end
+  elseif sub == "review" then
+    local bufnr = vim.api.nvim_get_current_buf()
+    sidebar.open({ mode = "chat" })
+    sidebar.set_persona("pm_tech_lead", { silent = true })
+    local function send_review(focus_text)
+      local req = (focus_text and vim.trim(focus_text) ~= "") and vim.trim(focus_text)
+        or "Review this file for architecture, Clean Code, edge cases, and tests."
+      sidebar.send("@buffer\n\n" .. req, { role = "chat", bufnr = bufnr })
+    end
+    if extra ~= "" then
+      send_review(extra)
+    else
+      picker.input({ prompt = "PM Review focus (empty for general review): " }, function(input_text)
+        if input_text ~= nil then
+          send_review(input_text)
+        end
+      end)
+    end
+  elseif sub == "basket" then
+    local basket = require("chatollama.context.basket")
+    if basket.count() == 0 then
+      vim.notify("ChatOllama basket is empty. Use :ChatOllama basket add first.", vim.log.levels.WARN)
+      return
+    end
+    require("chatollama.ui.basket").open({
+      source_buf = vim.api.nvim_get_current_buf(),
+      on_confirm = function(files)
+        sidebar.update_winbar({ basket_count = #files })
+        if #files > 0 then
+          sidebar.open({ mode = "chat" })
+          sidebar.set_persona("pm_tech_lead", { silent = true })
+          start_basket_review(extra)
+        end
+      end,
+    })
+  elseif sub == "action" then
+    local requested_id = args[1]
+    local req_args = vim.list_slice(args, 2)
+    local function run_pm_template(tid, targs)
+      if #targs > 0 then
+        execute_template(tid, targs, opts)
+      else
+        picker.input({ prompt = string.format("Requirement for %s: ", tid) }, function(input_text)
+          if input_text and vim.trim(input_text) ~= "" then
+            execute_template(tid, { vim.trim(input_text) }, opts)
+          end
+        end)
+      end
+    end
+
+    if requested_id and requested_id ~= "" and prompts.get(requested_id) then
+      run_pm_template(requested_id, req_args)
+      return
+    end
+
+    local items = {}
+    for _, id in ipairs(PM_ACTIONS) do
+      local tpl = prompts.get(id)
+      if tpl then
+        table.insert(items, tpl)
+      end
+    end
+    picker.select(items, {
+      prompt = "Select PM / Tech Lead action:",
+      format_item = function(tpl)
+        return string.format("%s — %s", tpl.meta.title or tpl.id, tpl.meta.description or "")
+      end,
+    }, function(choice)
+      if choice then
+        run_pm_template(choice.id, args)
+      end
+    end)
+  elseif sub == "project" then
+    local rag = require("chatollama.context.rag")
+    sidebar.open({ mode = "chat" })
+    sidebar.set_persona("pm_tech_lead", { silent = true })
+    sidebar.set_status("indexing")
+    rag.index_project({
+      on_transition = function(msg)
+        sidebar.set_status(msg)
+      end,
+      on_progress = function(done, total)
+        sidebar.set_status(string.format("indexing %d/%d", done, total))
+      end,
+    }, function(res)
+      if res.ok then
+        sidebar.set_status(nil)
+        vim.notify(
+          string.format("ChatOllama RAG indexed %d file(s), %d chunk(s)", res.indexed_files or 0, res.total_chunks or 0),
+          vim.log.levels.INFO
+        )
+      elseif res.fallback then
+        sidebar.set_status(nil)
+        vim.notify("ChatOllama PM Project: " .. tostring(res.error), vim.log.levels.INFO)
+      else
+        sidebar.set_status("error")
+        vim.notify("ChatOllama PM Project error: " .. tostring(res.error), vim.log.levels.WARN)
+      end
+
+      if extra ~= "" then
+        sidebar.send("@search:" .. extra, { role = "chat" })
+      end
+    end)
+  else
+    vim.notify("Unknown pm subcommand: " .. tostring(sub), vim.log.levels.WARN)
+  end
+end
+
+---@param action string
+---@param args string[]
+local function handle_session(action, args)
+  local memory = require("chatollama.memory")
+  local sub = (action and action ~= "") and action or "status"
+
+  if sub == "status" then
+    local st = sidebar.get_state()
+    local spath = memory.session_path(st.workspace_root)
+    local exists = vim.fn.filereadable(spath) == 1
+    vim.notify(
+      string.format(
+        "ChatOllama session | messages=%d | persona=%s | saved=%s | path=%s",
+        #(st.messages or {}),
+        tostring(st.persona_id or "none"),
+        tostring(exists),
+        spath
+      ),
+      vim.log.levels.INFO
+    )
+  elseif sub == "load" then
+    local ok, info = sidebar.load_session()
+    if ok then
+      vim.notify(
+        string.format(
+          "Loaded session (%s): %d message(s)",
+          tostring(info and info.source),
+          #(sidebar.get_state().messages or {})
+        ),
+        vim.log.levels.INFO
+      )
+    else
+      vim.notify("No saved session found for current workspace", vim.log.levels.INFO)
+    end
+  elseif sub == "save" then
+    local ok, spath = sidebar.save_session({ force = true })
+    if ok then
+      vim.notify("Session saved to " .. tostring(spath), vim.log.levels.INFO)
+    else
+      vim.notify("Session save error: " .. tostring(spath), vim.log.levels.ERROR)
+    end
+  elseif sub == "clear" then
+    sidebar.clear()
+    vim.notify("ChatOllama session cleared", vim.log.levels.INFO)
+  elseif sub == "compact" then
+    sidebar.compact_session({}, function(res)
+      vim.notify(string.format("Session compacted (%s)", tostring(res.mode)), vim.log.levels.INFO)
+    end)
+  elseif sub == "import" then
+    local ok, count_or_err = memory.import_pm_agent()
+    if ok then
+      sidebar.load_session()
+      vim.notify(
+        string.format("Imported %d message(s) from .pm-agent-history.json", tonumber(count_or_err) or 0),
+        vim.log.levels.INFO
+      )
+    else
+      vim.notify("ChatOllama session import: " .. tostring(count_or_err), vim.log.levels.WARN)
+    end
+  elseif sub == "export" then
+    local st = sidebar.get_state()
+    local dest = args[1]
+    local md, err = memory.export_markdown({
+      workspace = st.workspace_root,
+      persona = st.persona_id,
+      mode = st.mode,
+      summary = st.session_summary,
+      messages = st.messages,
+    }, dest)
+    if err then
+      vim.notify("Session export error: " .. tostring(err), vim.log.levels.ERROR)
+    elseif dest and dest ~= "" then
+      vim.notify("Session exported to " .. dest, vim.log.levels.INFO)
+    else
+      vim.fn.setreg("+", md)
+      vim.notify("Session Markdown transcript copied to '+' register", vim.log.levels.INFO)
+    end
+  else
+    vim.notify("Unknown session subcommand: " .. tostring(sub), vim.log.levels.WARN)
+  end
+end
+
+---@param action string
+local function handle_rag(action)
+  local rag = require("chatollama.context.rag")
+  local sub = (action and action ~= "") and action or "status"
+
+  if sub == "status" then
+    local st = rag.stats()
+    vim.notify(
+      string.format("ChatOllama RAG | indexed_files=%d | chunks=%d", st.files or 0, st.chunks or 0),
+      vim.log.levels.INFO
+    )
+  elseif sub == "clear" then
+    rag.clear()
+    vim.notify("ChatOllama RAG cache cleared", vim.log.levels.INFO)
+  elseif sub == "index" then
+    sidebar.set_status("indexing")
+    rag.index_project({
+      on_transition = function(msg)
+        sidebar.set_status(msg)
+      end,
+      on_progress = function(done, total)
+        sidebar.set_status(string.format("indexing %d/%d", done, total))
+      end,
+    }, function(res)
+      sidebar.set_status(nil)
+      if res.ok then
+        vim.notify(
+          string.format("RAG indexed %d file(s), %d chunk(s)", res.indexed_files or 0, res.total_chunks or 0),
+          vim.log.levels.INFO
+        )
+      elseif res.fallback then
+        vim.notify("ChatOllama RAG: " .. tostring(res.error), vim.log.levels.INFO)
+      else
+        vim.notify("ChatOllama RAG error: " .. tostring(res.error), vim.log.levels.WARN)
+      end
+    end)
+  else
+    vim.notify("Unknown rag subcommand: " .. tostring(sub), vim.log.levels.WARN)
+  end
+end
+
 ---@param opts? table
 function M.dispatch(opts)
   ensure_setup()
@@ -385,8 +837,27 @@ function M.dispatch(opts)
     sidebar.stop()
     providers.unload_all()
     vim.notify("ChatOllama stopped", vim.log.levels.INFO)
+  elseif subcmd == "basket" then
+    handle_basket(fargs[2] or "open", vim.list_slice(fargs, 3))
+  elseif subcmd == "pm" then
+    handle_pm(fargs[2] or "chat", vim.list_slice(fargs, 3), opts)
+  elseif subcmd == "persona" then
+    handle_persona(fargs[2] or "")
+  elseif subcmd == "session" then
+    handle_session(fargs[2] or "status", vim.list_slice(fargs, 3))
+  elseif subcmd == "rag" then
+    handle_rag(fargs[2] or "status")
   else
-    local valid = table.concat(SUBCOMMANDS, ", ")
+    local ext_cmd = require("chatollama.extensions").get_subcommand(subcmd)
+    if ext_cmd and type(ext_cmd.run) == "function" then
+      ext_cmd.run(vim.list_slice(fargs, 2), opts)
+      return
+    end
+    local all_subs = vim.deepcopy(SUBCOMMANDS)
+    for _, ec in ipairs(require("chatollama.extensions").list_subcommands()) do
+      table.insert(all_subs, ec)
+    end
+    local valid = table.concat(all_subs, ", ")
     vim.notify(
       string.format("Unknown :ChatOllama subcommand '%s'. Valid: %s", tostring(subcmd), valid),
       vim.log.levels.WARN
@@ -404,9 +875,13 @@ function M.complete(arglead, cmdline)
   local parts = vim.split(before, "%s+", { trimempty = true })
 
   if #parts == 0 or (#parts == 1 and not ends_with_space) then
+    local all_subs = vim.deepcopy(SUBCOMMANDS)
+    for _, ec in ipairs(require("chatollama.extensions").list_subcommands()) do
+      table.insert(all_subs, ec)
+    end
     return vim.tbl_filter(function(item)
       return vim.startswith(item, arglead)
-    end, SUBCOMMANDS)
+    end, all_subs)
   end
 
   local subcmd = parts[1]
@@ -440,6 +915,41 @@ function M.complete(arglead, cmdline)
     return vim.tbl_filter(function(item)
       return vim.startswith(item, arglead)
     end, names)
+  elseif subcmd == "basket" and (#parts == 1 or (#parts == 2 and not ends_with_space)) then
+    return vim.tbl_filter(function(item)
+      return vim.startswith(item, arglead)
+    end, BASKET_SUBCOMMANDS)
+  elseif subcmd == "pm" then
+    if #parts == 1 or (#parts == 2 and not ends_with_space) then
+      return vim.tbl_filter(function(item)
+        return vim.startswith(item, arglead)
+      end, PM_SUBCOMMANDS)
+    elseif parts[2] == "action" and (#parts == 2 or (#parts == 3 and not ends_with_space)) then
+      return vim.tbl_filter(function(item)
+        return vim.startswith(item, arglead)
+      end, PM_ACTIONS)
+    end
+  elseif subcmd == "persona" and (#parts == 1 or (#parts == 2 and not ends_with_space)) then
+    local items = { "list", "clear" }
+    for _, p in ipairs(collect_all_personas()) do
+      table.insert(items, p.id)
+    end
+    return vim.tbl_filter(function(item)
+      return vim.startswith(item, arglead)
+    end, items)
+  elseif subcmd == "session" and (#parts == 1 or (#parts == 2 and not ends_with_space)) then
+    return vim.tbl_filter(function(item)
+      return vim.startswith(item, arglead)
+    end, SESSION_SUBCOMMANDS)
+  elseif subcmd == "rag" and (#parts == 1 or (#parts == 2 and not ends_with_space)) then
+    return vim.tbl_filter(function(item)
+      return vim.startswith(item, arglead)
+    end, RAG_SUBCOMMANDS)
+  else
+    local ext_cmd = require("chatollama.extensions").get_subcommand(subcmd)
+    if ext_cmd and type(ext_cmd.complete) == "function" then
+      return ext_cmd.complete(arglead, parts)
+    end
   end
 
   return {}

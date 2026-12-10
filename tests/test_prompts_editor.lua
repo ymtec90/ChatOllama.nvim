@@ -65,7 +65,7 @@ T["list formats items and dispatches selected template"] = function()
     selected = choice
   end)
 
-  expect.equality(#formatted, 21)
+  expect.equality(#formatted, 27)
   expect.equality(formatted[1]:match("^%[builtin%] ") ~= nil, true)
   assert(selected, "expected a selected prompt template")
   expect.equality(selected.id, formatted[1]:match("^%[builtin%] ([a-z0-9_]+)"))

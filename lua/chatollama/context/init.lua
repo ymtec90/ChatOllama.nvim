@@ -1,3 +1,4 @@
+local Config = require("chatollama.config")
 local policy = require("chatollama.agent.policy")
 local lsp = require("chatollama.context.lsp")
 local project = require("chatollama.context.project")
@@ -202,6 +203,11 @@ function M.build_context_blocks(text, opts)
             table.insert(blocks, { label = "@lsp", content = format_item(item) })
           end
         end
+      elseif token == "@basket" then
+        local basket = require("chatollama.context.basket")
+        for _, b in ipairs(basket.build_context_blocks({ workspace_root = root })) do
+          table.insert(blocks, b)
+        end
       elseif vim.startswith(token, "@file:") then
         local fpath = token:sub(7)
         local content, err = read_workspace_file(fpath, { workspace_root = root })
@@ -215,6 +221,26 @@ function M.build_context_blocks(text, opts)
         if query ~= "" then
           table.insert(blocks, { label = token, content = search_workspace(query, root) })
         end
+      else
+        local extensions = require("chatollama.extensions")
+        local ext_blocks = extensions.resolve_context_token(token, { workspace_root = root, bufnr = bufnr })
+        if type(ext_blocks) == "table" then
+          for _, b in ipairs(ext_blocks) do
+            if type(b) == "table" and b.content then
+              table.insert(blocks, { label = b.label or token, content = tostring(b.content) })
+            end
+          end
+        end
+      end
+    end
+  end
+
+  local cfg_basket = Config.options and Config.options.basket
+  if cfg_basket and cfg_basket.auto_attach == true and not seen["@basket"] then
+    local basket = require("chatollama.context.basket")
+    if basket.count({ workspace_root = root }) > 0 then
+      for _, b in ipairs(basket.build_context_blocks({ workspace_root = root })) do
+        table.insert(blocks, b)
       end
     end
   end

@@ -29,9 +29,14 @@ function M.format(state)
 
   local parts = {
     string.format("[%s]", preset),
-    model,
-    string.format("ctx %s/%s", ctx_used, ctx_max),
   }
+
+  if type(state.persona) == "string" and state.persona ~= "" then
+    table.insert(parts, "@" .. state.persona)
+  end
+
+  table.insert(parts, model)
+  table.insert(parts, string.format("ctx %s/%s", ctx_used, ctx_max))
 
   local tps = tonumber(state.tokens_per_second)
   if tps and tps > 0 then
@@ -44,6 +49,11 @@ function M.format(state)
     table.insert(parts, string.format("RAM ~%.1f GB", tonumber(state.ram_gb)))
   elseif state.ram_mb and tonumber(state.ram_mb) then
     table.insert(parts, string.format("RAM ~%.1f GB", tonumber(state.ram_mb) / 1024))
+  end
+
+  local bcount = tonumber(state.basket_count)
+  if bcount and bcount > 0 then
+    table.insert(parts, string.format("basket:%d", math.floor(bcount)))
   end
 
   if type(state.status) == "string" and state.status ~= "" then

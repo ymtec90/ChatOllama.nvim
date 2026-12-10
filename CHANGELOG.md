@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/) and this project adheres to [Semantic Versioning](http://semver.org).
 
+## [2.2.0](https://github.com/ymtec90/ChatOllama.nvim/compare/v2.1.0...v2.2.0) (2026-12-10)
+
+### Added
+
+* **Native Context Basket (`@basket`):** Workspace-confined multi-file context accumulator (`lua/chatollama/context/basket.lua`) and zero-dependency native floating manager (`lua/chatollama/ui/basket.lua`) with line/byte/token metrics and `num_ctx` budget warnings (`:ChatOllama basket`).
+* **Persistent Project Memory & Compaction:** Per-workspace JSON session storage under `stdpath("data")/chatollama/sessions/` (`lua/chatollama/memory/init.lua`), sliding-window + character-cap trimming, `/compact` summarization (`:ChatOllama session compact`), Markdown export, and non-destructive auto/manual import of `.pm-agent-history.json`.
+* **Active Personas & PM / Tech Lead Pack:** Six built-in offline templates in `prompts/persona/*.md` (`pm_tech_lead`, `pm_code_review`, `pm_architecture`, `pm_task_breakdown`, `pm_tdd_planning`, `pm_tech_debt`), session persona activation (`:ChatOllama persona`), winbar badge (`@<persona>` + `basket:<N>`), and unified `:ChatOllama pm` workflows (`chat`, `review`, `basket`, `action`, `project`).
+* **Project-Scope RAG Evolution:** Native `vim.uv.fs_scandir` traversal (`scan_project_files`), batched async indexing (`rag.index_project` / `:ChatOllama rag index`), cancellation, and Level C `rg`/`grep` fallback calibrated for `edge_8gb` (`project_max_files = 25`) and `balanced_16gb` (`60`).
+* **Public Extension API & Optional `pm-agent.nvim` Bridge:** `chatollama.register_extension(spec)` (`lua/chatollama/extensions.lua`) supporting a 4th `"extension"` prompt layer, custom personas, `@context` sources, non-core subcommands, and `on_health` hooks, plus `lua/chatollama/integrations/pm_agent.lua` with opt-in `:PM*` aliases and `pm_agent.basket` import.
+
+### Changed
+
+* Updated `config.lua`, `presets/edge_8gb.lua`, `presets/balanced_16gb.lua`, `ui/sidebar.lua`, `ui/winbar.lua`, `commands.lua`, `health.lua`, and documentation for v2.2.0 while preserving zero mandatory dependencies and `< 15 ms` lazy startup.
+
 ## [2.1.0](https://github.com/ymtec90/ChatOllama.nvim/compare/v2.0.0...v2.1.0) (2026-12-10)
 
 ### Removed

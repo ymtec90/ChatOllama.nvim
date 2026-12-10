@@ -10,14 +10,21 @@ CONTENTS                                                 *chatollama-contents*
   5. Commands & Keymaps ................................... |chatollama-commands|
   6. Embedded Prompt Templates ............................ |chatollama-prompts|
   7. Code Agent & Security Policy ......................... |chatollama-agent|
-  8. Healthcheck .......................................... |chatollama-health|
+  8. Context Basket (@basket) ............................. |chatollama-basket|
+  9. Persistent Project Memory ............................ |chatollama-memory|
+ 10. PM / Tech Lead Personas & Workflows .................. |chatollama-pm|
+ 11. Extension API & pm-agent.nvim Bridge ................. |chatollama-extensions|
+ 12. Healthcheck .......................................... |chatollama-health|
 
 ==============================================================================
 1. INTRODUCTION                                                   *chatollama*
 
-`ChatOllama.nvim` v2.1 is a 100% offline-first, zero-dependency Neovim (`>= 0.10`)
+`ChatOllama.nvim` v2.2 is a 100% offline-first, zero-dependency Neovim (`>= 0.10`)
 harness and Code Agent built for local Ollama APIs and Liquid AI edge models
-(`LFM3`, `LFM2.5-embedding`, `d1`, `LFM2.5-encoder`).
+(`LFM3`, `LFM2.5-embedding`, `d1`, `LFM2.5-encoder`). It includes native
+Context Basket (`@basket`), Persistent Project Memory, PM / Tech Lead personas,
+on-demand Project RAG, and an Extension API with an optional `pm-agent.nvim`
+bridge.
 
 - Zero mandatory plugin dependencies (`nui.nvim`, `plenary.nvim`, and
   `telescope.nvim` are removed; `snacks.picker`, `fzf-lua`, and `telescope`
@@ -53,6 +60,24 @@ Full example: >lua
     },
     prompts = {
       enable_project_dir = false,
+    },
+    basket = {
+      max_files = 8,
+      max_lines_per_file = 150,
+      auto_attach = false,
+    },
+    memory = {
+      enabled = true,
+      storage = "data",
+      max_messages = 10,
+      compress_chars = 12000,
+      import_pm_agent_history = true,
+    },
+    integrations = {
+      pm_agent = {
+        legacy_commands = false,
+        sync_basket = false,
+      },
     },
     ui = {
       layout = "sidebar",
@@ -112,11 +137,17 @@ Unified command: `:ChatOllama <subcommand>`
   `:ChatOllama models`                        Pick model (`/api/tags` + `/api/ps`)
   `:ChatOllama status`                        Show telemetry and fallback level
   `:ChatOllama stop`                          Cancel stream and unload active
+  `:ChatOllama basket [subcmd]`               `open|add|remove|clear|review|import`
+  `:ChatOllama pm [subcmd]`                   `chat|review|basket|action|project`
+  `:ChatOllama persona [id|list|clear]`       Activate/list/clear session persona
+  `:ChatOllama session [subcmd]`              `status|load|save|clear|compact|import|export`
+  `:ChatOllama rag [index|status|clear]`      On-demand batched project RAG
 
 Sidebar keymaps:
-  `<C-s>` / `<CR>`  Send prompt (`@file:`, `@buffer`, `@selection`, `@lsp`,
-                    `@diagnostics`, `@project`, `@search:`, `/clear`, `/stop`,
-                    `/agent`, `/chat`, `/preset`)
+  `<C-s>` / `<CR>`  Send prompt (`@basket`, `@file:`, `@buffer`, `@selection`,
+                    `@lsp`, `@diagnostics`, `@project`, `@search:`, `/basket`,
+                    `/persona`, `/compact`, `/save`, `/clear`, `/stop`, `/agent`,
+                    `/chat`, `/preset`)
   `<C-Space>`       Complete `@refs` and `/commands`
   `<C-p>` / `<C-n>` Prompt history navigation
   `gl`              Toggle sidebar <-> float layout
@@ -124,6 +155,13 @@ Sidebar keymaps:
   `<C-c>`           Stop generation
   `q`               Close windows
   `]c` / `[c` / `y` Navigate / copy code blocks (`+` register)
+
+Context Basket keymaps (`ui/basket.lua`):
+  `dd`              Remove line/file
+  `a`               Add source buffer
+  `c`               Clear basket
+  `<CR>`            Confirm and review `@basket`
+  `q` / `<Esc>`     Close without saving edits
 
 Inline diff keymaps (`ui/diff.lua`):
   `a` / `A`         Accept current hunk / accept all (atomic `u` undo)
@@ -135,14 +173,15 @@ Inline diff keymaps (`ui/diff.lua`):
 ==============================================================================
 6. EMBEDDED PROMPT TEMPLATES                              *chatollama-prompts*
 
-Templates live offline as Markdown + YAML frontmatter in 3 precedence layers:
+Templates live offline as Markdown + YAML frontmatter in 4 precedence layers:
 1. `builtin` (`prompts/<category>/<id>.md`)
-2. `user` (`stdpath("config")/chatollama/prompts/<category>/<id>.md`)
-3. `project` (`.chatollama/prompts/`, opt-in via `prompts.enable_project_dir`)
+2. `extension` (registered via `chatollama.register_extension({ prompts_dir = ... })`)
+3. `user` (`stdpath("config")/chatollama/prompts/<category>/<id>.md`)
+4. `project` (`.chatollama/prompts/`, opt-in via `prompts.enable_project_dir`)
 
-Editing a builtin template performs automatic copy-on-write to the `user` layer.
-Saving (`BufWritePost`) hot-reloads the catalog and validates frontmatter via
-`vim.diagnostic`.
+Editing a `builtin` or `extension` template performs automatic copy-on-write
+to the `user` layer. Saving (`BufWritePost`) hot-reloads the catalog and
+validates frontmatter via `vim.diagnostic`.
 
 ==============================================================================
 7. CODE AGENT & SECURITY POLICY                             *chatollama-agent*
@@ -160,7 +199,64 @@ Proportional split (~20% system+tools, ~40% `@refs`+tool outputs, ~20% sliding
 history window, ~20% `max_output_tokens` reserve).
 
 ==============================================================================
-8. HEALTHCHECK                                             *chatollama-health*
+8. CONTEXT BASKET (@BASKET)                                *chatollama-basket*
+
+Accumulate workspace files across buffers into a session basket confined by
+`policy.resolve_safe_path()` (anti-traversal and anti-symlink escape).
+
+- Commands: `:ChatOllama basket add`, `:ChatOllama basket open`,
+  `:ChatOllama basket review`, `:ChatOllama basket clear`,
+  `:ChatOllama basket import` (from `pm_agent.basket` when installed).
+- Reference `@basket` in any sidebar prompt (or set `basket.auto_attach = true`).
+- `edge_8gb` caps: `max_files = 8`, `max_lines_per_file = 150`.
+
+==============================================================================
+9. PERSISTENT PROJECT MEMORY                               *chatollama-memory*
+
+Saves per-workspace sessions under `stdpath("data")/chatollama/sessions/`
+(`memory.storage = "data"`, keeping `git status` clean) or `.chatollama/history.json`
+(`memory.storage = "workspace"`).
+
+- Lazy-loaded on `sidebar.open()` (zero startup impact).
+- Automatically imports `.pm-agent-history.json` non-destructively when no
+  session exists yet (`memory.import_pm_agent_history = true`), or manually
+  via `:ChatOllama session import`.
+- Use `/compact` or `:ChatOllama session compact` to condense older turns into
+  a persistent summary while keeping recent turns intact.
+
+==============================================================================
+10. PM / TECH LEAD PERSONAS & WORKFLOWS                        *chatollama-pm*
+
+Six built-in `persona` templates live in `prompts/persona/*.md` (`pm_tech_lead`,
+`pm_code_review`, `pm_architecture`, `pm_task_breakdown`, `pm_tdd_planning`,
+`pm_tech_debt`). Built-in prompts instruct the model to reply in the same
+language as your input and can be customized via `:ChatOllama prompt edit <id>`.
+
+- `:ChatOllama pm chat [prompt]` activates `pm_tech_lead` in the sidebar.
+- `:ChatOllama pm review [focus]` reviews `@buffer` as Tech Lead.
+- `:ChatOllama pm basket` opens the Context Basket and reviews it as Tech Lead.
+- `:ChatOllama pm action [id]` picks/runs one of the 5 specialized PM flows.
+- `:ChatOllama pm project [query]` runs on-demand batched `rag.index_project()`
+  (gracefully falling back to `rg`/`grep` on `edge_8gb` Level C).
+
+==============================================================================
+11. EXTENSION API & PM-AGENT.NVIM BRIDGE               *chatollama-extensions*
+
+External plugins can extend `ChatOllama.nvim` without duplicating providers or UI: >lua
+  require("chatollama").register_extension({
+    name = "my_ext",
+    prompts_dir = "/path/to/prompts",
+    personas = { ... },
+    context_sources = { ["@custom"] = function(arg, ctx) ... end },
+    subcommands = { mycmd = { run = function(args, opts) ... end } },
+    on_health = function() ... end,
+  })
+<
+Setting `integrations.pm_agent.legacy_commands = true` registers opt-in `:PMAgent`,
+`:PMReview`, `:PMAdd`, `:PMBasket`, `:PMProject`, and `:PMAction` aliases.
+
+==============================================================================
+12. HEALTHCHECK                                            *chatollama-health*
 
 Run `:checkhealth chatollama` to verify:
 - Neovim `>= 0.10.0`, `curl`, `rg`, `git`
@@ -169,6 +265,8 @@ Run `:checkhealth chatollama` to verify:
   `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_MAX_LOADED_MODELS=1`,
   `OLLAMA_NUM_PARALLEL=1`)
 - Ollama `/api/tags`, `/api/ps`, `ram_budget_mb`, `providers.decision` and
-  active Liquid AI Fallback Level (`A`/`B`/`C`).
+  active Liquid AI Fallback Level (`A`/`B`/`C`)
+- Project Memory session status, `.pm-agent-history.json` detection,
+  `pm-agent.nvim` bridge status, and registered extension healthchecks.
 
 vim:tw=78:ts=8:ft=help:norl:

@@ -37,7 +37,18 @@ function M.build(opts)
       max_steps = 5,
       rag = {
         auto_index = false,
+        project_max_files = 25,
+        project_max_chunks = 80,
+        batch_size = 20,
       },
+    },
+    basket = {
+      max_files = 8,
+      max_lines_per_file = 150,
+    },
+    memory = {
+      max_messages = 10,
+      compress_chars = 12000,
     },
   }
 end

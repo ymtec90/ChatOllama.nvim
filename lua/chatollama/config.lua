@@ -63,11 +63,55 @@ function M.defaults(preset_name, preset_opts)
       max_steps = 5,
       rag = {
         auto_index = false,
+        project_max_files = 25,
+        project_max_chunks = 80,
+        batch_size = 20,
+        extensions = {
+          "lua",
+          "py",
+          "ts",
+          "tsx",
+          "js",
+          "jsx",
+          "go",
+          "rs",
+          "c",
+          "h",
+          "cpp",
+          "md",
+          "json",
+          "toml",
+          "yaml",
+          "yml",
+          "sql",
+          "sh",
+        },
       },
       shell_policy = {
         confirm = true,
         allowlist = { "git status", "git diff" },
         denylist = { "rm -rf", "sudo", "mkfs", "dd if=" },
+      },
+    },
+
+    basket = {
+      max_files = 8,
+      max_lines_per_file = 150,
+      auto_attach = false,
+    },
+
+    memory = {
+      enabled = true,
+      storage = "data",
+      max_messages = 10,
+      compress_chars = 12000,
+      import_pm_agent_history = true,
+    },
+
+    integrations = {
+      pm_agent = {
+        legacy_commands = false,
+        sync_basket = false,
       },
     },
 
@@ -122,6 +166,12 @@ function M.setup(options)
     prompts = user_opts.prompts and vim.deepcopy(user_opts.prompts) or nil,
     ui = user_opts.ui and vim.deepcopy(user_opts.ui) or nil,
     context = user_opts.context and vim.deepcopy(user_opts.context) or nil,
+    integrations = user_opts.integrations and vim.deepcopy(user_opts.integrations) or nil,
+    basket = user_opts.basket and vim.deepcopy(user_opts.basket) or nil,
+    memory = user_opts.memory and vim.deepcopy(user_opts.memory) or nil,
+    rag_extensions = user_opts.agent and user_opts.agent.rag and user_opts.agent.rag.extensions and vim.deepcopy(
+      user_opts.agent.rag.extensions
+    ) or nil,
     shell_policy = user_opts.agent and user_opts.agent.shell_policy and vim.deepcopy(user_opts.agent.shell_policy)
       or nil,
   }
@@ -159,6 +209,19 @@ function M.set_preset(name, opts)
   end
   if user_non_preset_overrides.context then
     next_opts.context = vim.tbl_deep_extend("force", next_opts.context, user_non_preset_overrides.context)
+  end
+  if user_non_preset_overrides.integrations then
+    next_opts.integrations =
+      vim.tbl_deep_extend("force", next_opts.integrations, user_non_preset_overrides.integrations)
+  end
+  if user_non_preset_overrides.basket then
+    next_opts.basket = vim.tbl_deep_extend("force", next_opts.basket, user_non_preset_overrides.basket)
+  end
+  if user_non_preset_overrides.memory then
+    next_opts.memory = vim.tbl_deep_extend("force", next_opts.memory, user_non_preset_overrides.memory)
+  end
+  if user_non_preset_overrides.rag_extensions then
+    next_opts.agent.rag.extensions = vim.deepcopy(user_non_preset_overrides.rag_extensions)
   end
   if user_non_preset_overrides.shell_policy then
     next_opts.agent.shell_policy =

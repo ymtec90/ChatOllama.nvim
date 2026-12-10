@@ -59,7 +59,7 @@ T["renders messages, collapsible tool fold blocks, and input completion"] = func
   expect.equality(joined:match("<!%-%- fold:end %-%->") ~= nil, true)
 
   expect.equality(sidebar.complete_input("@d"), { "@diagnostics" })
-  expect.equality(sidebar.complete_input("/s"), { "/stop" })
+  expect.equality(sidebar.complete_input("/s"), { "/save", "/stop" })
   local omni = vim.api.nvim_get_option_value("omnifunc", { buf = sidebar.get_state().input_buf })
   expect.equality(omni:match("sidebar'.omnifunc$") ~= nil, true)
 

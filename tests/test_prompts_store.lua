@@ -37,7 +37,7 @@ local T = new_set({
   },
 })
 
-T["loads all 21 real builtin templates without errors"] = function()
+T["loads all 27 real builtin templates without errors"] = function()
   local user_dir = make_temp_dir()
   local proj_dir = make_temp_dir()
   store.reload({
@@ -49,7 +49,7 @@ T["loads all 21 real builtin templates without errors"] = function()
 
   expect.equality(store.get_errors(), {})
   local all = store.list()
-  expect.equality(#all, 21)
+  expect.equality(#all, 27)
 
   local fix_bugs = store.get("fix_bugs")
   assert(fix_bugs, "expected fix_bugs template")

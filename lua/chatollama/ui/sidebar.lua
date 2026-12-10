@@ -21,6 +21,11 @@ local M = {}
 ---  last_metrics: table?,
 ---  last_ctx_used: integer?,
 ---  last_ram_mb: number?,
+---  persona_id: string?,
+---  persona_prompt: string?,
+---  session_summary: string?,
+---  session_loaded: boolean,
+---  workspace_root: string?,
 ---}
 local state = {
   chat_buf = nil,
@@ -39,9 +44,15 @@ local state = {
   last_metrics = nil,
   last_ctx_used = nil,
   last_ram_mb = nil,
+  persona_id = nil,
+  persona_prompt = nil,
+  session_summary = nil,
+  session_loaded = false,
+  workspace_root = nil,
 }
 
 local COMPLETE_SUGGESTIONS = {
+  "@basket",
   "@file:",
   "@buffer",
   "@selection",
@@ -49,6 +60,10 @@ local COMPLETE_SUGGESTIONS = {
   "@diagnostics",
   "@project",
   "@search:",
+  "/basket",
+  "/persona",
+  "/compact",
+  "/save",
   "/clear",
   "/stop",
   "/agent",
@@ -78,11 +93,18 @@ end
 ---@param prefix? string
 function M.complete_input(prefix)
   prefix = prefix or ""
+  local candidates = vim.deepcopy(COMPLETE_SUGGESTIONS)
+  local ok_ext, ext = pcall(require, "chatollama.extensions")
+  if ok_ext and type(ext.list_context_tokens) == "function" then
+    for _, tok in ipairs(ext.list_context_tokens()) do
+      table.insert(candidates, tok)
+    end
+  end
   if prefix == "" then
-    return vim.deepcopy(COMPLETE_SUGGESTIONS)
+    return candidates
   end
   local out = {}
-  for _, item in ipairs(COMPLETE_SUGGESTIONS) do
+  for _, item in ipairs(candidates) do
     if vim.startswith(item, prefix) then
       table.insert(out, item)
     end
@@ -131,8 +153,15 @@ function M.update_winbar(extra)
     or state.last_ram_mb
     or (providers.state and providers.state.last_resident_ram_mb)
 
+  local loaded_basket = package.loaded["chatollama.context.basket"]
+  local basket_count = extra.basket_count
+  if basket_count == nil and loaded_basket and type(loaded_basket.count) == "function" then
+    basket_count = loaded_basket.count({ workspace_root = state.workspace_root })
+  end
+
   winbar.apply(state.chat_win, {
     preset = cfg.preset or Config.active_preset,
+    persona = extra.persona ~= nil and extra.persona or state.persona_id,
     role = role,
     model = extra.model or model_cfg.model,
     ctx_used = extra.ctx_used or state.last_ctx_used or estimate_ctx_tokens(),
@@ -140,8 +169,82 @@ function M.update_winbar(extra)
     tokens_per_second = extra.tokens_per_second or (state.last_metrics and state.last_metrics.tokens_per_second),
     ram_gb = extra.ram_gb,
     ram_mb = resolved_ram_mb,
+    basket_count = basket_count,
     status = extra.status ~= nil and extra.status or state.status,
   })
+end
+
+---@param raw_body? string
+---@return string
+local function strip_persona_placeholder(raw_body)
+  local s = vim.trim(raw_body or "")
+  s = s:gsub("\n+[A-Za-z%s/%-]+:\n+{{input}}%s*$", "")
+  s = s:gsub("\n*{{input}}%s*$", "")
+  return vim.trim(s)
+end
+
+---@param id? string
+---@param opts? { silent?: boolean }
+---@return boolean, string?
+function M.set_persona(id, opts)
+  opts = opts or {}
+  if not id or vim.trim(id) == "" or vim.trim(id) == "clear" then
+    state.persona_id = nil
+    state.persona_prompt = nil
+    M.update_winbar({ persona = "" })
+    return true, nil
+  end
+
+  local pid = vim.trim(id)
+  local tpl = require("chatollama.prompts").get(pid)
+  if tpl and type(tpl.body) == "string" then
+    state.persona_id = pid
+    state.persona_prompt = strip_persona_placeholder(tpl.body)
+    if tpl.meta and tpl.meta.mode == "agent" then
+      state.mode = "agent"
+    end
+    M.update_winbar({ persona = pid })
+    return true, pid
+  end
+
+  local ext_persona = require("chatollama.extensions").get_persona(pid)
+  if ext_persona then
+    state.persona_id = pid
+    state.persona_prompt = strip_persona_placeholder(ext_persona.system_prompt)
+    if ext_persona.mode == "agent" then
+      state.mode = "agent"
+    end
+    M.update_winbar({ persona = pid })
+    return true, pid
+  end
+
+  if not opts.silent then
+    vim.notify(string.format("ChatOllama persona '%s' not found", pid), vim.log.levels.WARN)
+  end
+  return false, string.format("Persona '%s' not found", pid)
+end
+
+---@return string?
+function M.get_persona()
+  return state.persona_id
+end
+
+---@return string?
+local function build_effective_system(explicit_system)
+  local parts = {}
+  if type(state.persona_prompt) == "string" and state.persona_prompt ~= "" then
+    table.insert(parts, state.persona_prompt)
+  end
+  if type(state.session_summary) == "string" and state.session_summary ~= "" then
+    table.insert(parts, "Previous session summary:\n" .. state.session_summary)
+  end
+  if type(explicit_system) == "string" and vim.trim(explicit_system) ~= "" then
+    table.insert(parts, vim.trim(explicit_system))
+  end
+  if #parts == 0 then
+    return nil
+  end
+  return table.concat(parts, "\n\n")
 end
 
 ---@param text? string
@@ -172,6 +275,103 @@ local function append_chat_lines(lines)
     local last_line = vim.api.nvim_buf_line_count(state.chat_buf)
     pcall(vim.api.nvim_win_set_cursor, state.chat_win, { last_line, 0 })
   end
+end
+
+local function render_session_messages()
+  if not state.chat_buf or not vim.api.nvim_buf_is_valid(state.chat_buf) then
+    return
+  end
+  vim.api.nvim_set_option_value("modifiable", true, { buf = state.chat_buf })
+  vim.api.nvim_buf_set_lines(state.chat_buf, 0, -1, false, { "" })
+  vim.api.nvim_set_option_value("modifiable", false, { buf = state.chat_buf })
+
+  if type(state.session_summary) == "string" and state.session_summary ~= "" then
+    local sum_block = { "", "## Session Summary", "" }
+    for _, l in ipairs(vim.split(state.session_summary, "\n", { plain = true })) do
+      table.insert(sum_block, l)
+    end
+    append_chat_lines(sum_block)
+  end
+
+  for _, m in ipairs(state.messages) do
+    local header = m.role == "user" and "## You" or (m.role == "assistant" and "## Assistant" or "## System")
+    local block = { "", header, "" }
+    for _, l in ipairs(vim.split(m.content or "", "\n", { plain = true })) do
+      table.insert(block, l)
+    end
+    append_chat_lines(block)
+  end
+end
+
+---@param opts? table
+---@return boolean, table?
+function M.load_session(opts)
+  opts = opts or {}
+  local root = opts.workspace_root or state.workspace_root or require("chatollama.agent.policy").get_workspace_root()
+  state.workspace_root = root
+  state.session_loaded = true
+
+  local memory = require("chatollama.memory")
+  local session, info = memory.load(root, opts)
+  if not session then
+    return false, info
+  end
+
+  state.messages = session.messages or {}
+  state.session_summary = type(session.summary) == "string" and session.summary or nil
+  if type(session.persona) == "string" and session.persona ~= "" then
+    M.set_persona(session.persona, { silent = true })
+  end
+  if session.mode == "agent" then
+    state.mode = "agent"
+  end
+
+  render_session_messages()
+  M.update_winbar()
+  return true, info
+end
+
+---@param opts? table
+---@return boolean, string?
+function M.save_session(opts)
+  opts = opts or {}
+  local cfg = Config.options or {}
+  if cfg.memory and cfg.memory.enabled == false and opts.force ~= true then
+    return false, "memory disabled"
+  end
+  local root = opts.workspace_root or state.workspace_root or require("chatollama.agent.policy").get_workspace_root()
+  state.workspace_root = root
+  local memory = require("chatollama.memory")
+  return memory.save({
+    persona = state.persona_id,
+    mode = state.mode,
+    summary = state.session_summary,
+    messages = state.messages,
+  }, root, opts)
+end
+
+---@param opts? { offline?: boolean }
+---@param cb? fun(res: table)
+function M.compact_session(opts, cb)
+  opts = opts or {}
+  local memory = require("chatollama.memory")
+  M.set_status("compacting")
+  memory.compact(state.messages, {
+    prev_summary = state.session_summary,
+    offline = opts.offline,
+    on_transition = function(msg)
+      M.set_status(msg)
+    end,
+  }, function(res)
+    state.session_summary = res.summary
+    state.messages = res.messages or state.messages
+    render_session_messages()
+    M.save_session()
+    M.set_status(nil)
+    if cb then
+      cb(res)
+    end
+  end)
 end
 
 ---@param role "user"|"assistant"|"system"
@@ -461,6 +661,19 @@ function M.open(opts)
   local chat_buf = assert(state.chat_buf, "chat_buf not initialized")
   local input_buf = assert(state.input_buf, "input_buf not initialized")
 
+  local cfg = Config.options or {}
+  local cur_root = require("chatollama.agent.policy").get_workspace_root()
+  if cfg.memory and cfg.memory.enabled ~= false then
+    if not state.session_loaded or state.workspace_root ~= cur_root then
+      local loaded, info = M.load_session({ workspace_root = cur_root })
+      if loaded and info and info.source == "pm_agent" and (info.imported or 0) > 0 then
+        M.save_session({ workspace_root = cur_root })
+      end
+    end
+  else
+    state.workspace_root = cur_root
+  end
+
   if M.is_open() and state.input_win then
     vim.api.nvim_set_current_win(state.input_win)
     M.update_winbar()
@@ -544,14 +757,23 @@ function M.toggle_layout()
   return state.layout
 end
 
-function M.clear()
+function M.clear(opts)
+  opts = opts or {}
   state.messages = {}
+  state.session_summary = nil
+  state.persona_id = nil
+  state.persona_prompt = nil
+  state.session_loaded = false
   state.last_ctx_used = nil
   state.streaming_header_written = false
   if state.chat_buf and vim.api.nvim_buf_is_valid(state.chat_buf) then
     vim.api.nvim_set_option_value("modifiable", true, { buf = state.chat_buf })
     vim.api.nvim_buf_set_lines(state.chat_buf, 0, -1, false, { "" })
     vim.api.nvim_set_option_value("modifiable", false, { buf = state.chat_buf })
+  end
+  local cfg = Config.options or {}
+  if cfg.memory and cfg.memory.enabled ~= false and opts.persist ~= false then
+    require("chatollama.memory").clear(state.workspace_root)
   end
   M.set_status(nil)
 end
@@ -579,6 +801,35 @@ function M.send(text, opts)
   end
   if text == "/stop" then
     M.stop()
+    return
+  end
+  if text == "/basket" then
+    require("chatollama.commands").dispatch({ fargs = { "basket", "open" } })
+    return
+  end
+  if text == "/compact" then
+    M.compact_session()
+    return
+  end
+  if text == "/save" then
+    local ok_save, spath = M.save_session({ force = true })
+    if ok_save then
+      M.append_message("system", "Session saved: " .. tostring(spath))
+    else
+      M.append_message("system", "Session save failed: " .. tostring(spath))
+    end
+    return
+  end
+  if vim.trim(text) == "/persona" then
+    require("chatollama.commands").dispatch({ fargs = { "persona" } })
+    return
+  end
+  local persona_arg = text:match("^/persona%s+(.+)$")
+  if persona_arg then
+    local ok_p, res_p = M.set_persona(vim.trim(persona_arg))
+    if not ok_p then
+      M.append_message("system", "Persona error: " .. tostring(res_p))
+    end
     return
   end
   if text == "/agent" then
@@ -638,7 +889,7 @@ function M.send(text, opts)
     state.active_stream = agent.run({
       prompt = text,
       history = prior_history,
-      system_prompt = opts.system_prompt,
+      system_prompt = build_effective_system(opts.system_prompt),
       bufnr = opts.bufnr or state.source_buf,
       tools = opts.tools,
       temperature = opts.temperature,
@@ -694,6 +945,7 @@ function M.send(text, opts)
         end
         state.last_metrics = res.metrics
         state.status = nil
+        M.save_session()
         M.update_winbar({
           ctx_used = state.last_ctx_used,
           tokens_per_second = res.metrics and res.metrics.tokens_per_second,
@@ -754,7 +1006,7 @@ function M.send(text, opts)
     local packed = budget.pack({
       num_ctx = inf.num_ctx or 4096,
       max_output_tokens = opts.max_output_tokens or inf.max_output_tokens or 768,
-      system = system_msg,
+      system = build_effective_system(system_msg),
       context_blocks = ctx_blocks,
       history = history_msgs,
     })
@@ -786,6 +1038,7 @@ function M.send(text, opts)
         end
         state.last_metrics = res.metrics
         state.status = nil
+        M.save_session()
         M.update_winbar({
           ctx_used = state.last_ctx_used,
           tokens_per_second = res.metrics and res.metrics.tokens_per_second,

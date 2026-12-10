@@ -37,7 +37,7 @@ function M.default_project_dir()
 end
 
 ---@param opts? table
----@return { builtin_dir: string, user_dir: string, project_dir: string, enable_project_dir: boolean }
+---@return { builtin_dir: string, extension_dirs: string[], user_dir: string, project_dir: string, enable_project_dir: boolean }
 local function resolve_dirs(opts)
   opts = opts or last_opts or {}
   local cfg_prompts = (Config.options and Config.options.prompts) or {}
@@ -46,8 +46,15 @@ local function resolve_dirs(opts)
     enable_project = cfg_prompts.enable_project_dir == true
   end
 
+  local ext_dirs = opts.extension_dirs
+  if ext_dirs == nil then
+    local extensions = require("chatollama.extensions")
+    ext_dirs = extensions.get_prompt_dirs()
+  end
+
   return {
     builtin_dir = opts.builtin_dir or M.default_builtin_dir(),
+    extension_dirs = ext_dirs or {},
     user_dir = opts.user_dir or M.default_user_dir(),
     project_dir = opts.project_dir or M.default_project_dir(),
     enable_project_dir = enable_project,
@@ -81,7 +88,7 @@ local function write_file(filepath, content)
 end
 
 ---@param dir string
----@param layer "builtin"|"user"|"project"
+---@param layer "builtin"|"extension"|"user"|"project"
 local function scan_layer(dir, layer)
   if not dir or dir == "" or vim.fn.isdirectory(dir) == 0 then
     return
@@ -149,6 +156,9 @@ function M.reload(opts)
   load_errors = {}
 
   scan_layer(dirs.builtin_dir, "builtin")
+  for _, ext_dir in ipairs(dirs.extension_dirs or {}) do
+    scan_layer(ext_dir, "extension")
+  end
   scan_layer(dirs.user_dir, "user")
   if dirs.enable_project_dir then
     scan_layer(dirs.project_dir, "project")
@@ -227,7 +237,7 @@ function M.copy_on_write(id, opts)
     return nil, string.format("Prompt template '%s' not found", tostring(id))
   end
 
-  if tpl.source_layer ~= "builtin" then
+  if tpl.source_layer ~= "builtin" and tpl.source_layer ~= "extension" then
     return tpl.path, nil
   end
 
@@ -384,6 +394,9 @@ function M.delete(id, opts)
   end
   if tpl.source_layer == "builtin" then
     return false, "Cannot delete builtin prompt template"
+  end
+  if tpl.source_layer == "extension" then
+    return false, "Cannot delete extension prompt template"
   end
   if tpl.source_layer == "project" then
     return false, "Cannot delete project-layer template via user store delete"
